@@ -24,6 +24,33 @@ pub struct IndexEntry {
 ```
 **Como interage:** Toda vez que executamos `read_index()`, nós pegamos o arquivo binário oculto em `.quasar/index` e transformamos em uma lista (Vetor) contendo vários `IndexEntry`. Quando fazemos o commit, transformamos essa lista em uma **Tree**.
 
+**Validacoes importantes do Index:** o Quasar rejeita entradas com caminho duplicado ou com barras invertidas (`\`). Isso garante que o Index fique normalizado e sem ambiguidade.
+
+### Fluxo intuitivo: bigbang -> add -> commit
+
+Pense no Index como uma prateleira de "arquivos prontos".
+
+1) **bigbang**
+- Cria a pasta `.quasar/` e o arquivo `.quasar/index` vazio.
+- A partir daqui, o repositório esta pronto para receber arquivos.
+
+2) **add**
+- Le o Index atual (uma lista plana de entradas).
+- Para cada arquivo, grava o blob e cria/atualiza o `IndexEntry` com caminho, hash e metadados.
+- Escreve o Index de volta no disco. Nada de historico ainda, so "preparacao".
+- Caminhos fora do repositorio ou com `..` sao rejeitados para evitar staging indevido.
+
+3) **commit**
+- Lê o Index e transforma a lista plana em uma arvore de pastas (Tree).
+- Grava a Tree e cria o commit apontando para ela e para o commit anterior.
+- O Index **nao é limpo**: ele continua existindo com as entradas atuais.
+- O HEAD e validado: refs precisam ser relativas e hashes precisam ter 40 caracteres hex.
+
+O que isso significa na pratica?
+- Se voce tentar commitar sem mudar o Index, o Quasar bloqueia com erro de "nenhuma mudanca".
+- O Index nao duplica dados. Ele so guarda referencias (hashes). A Tree tambem so referencia os mesmos blobs.
+- Para remover algo do Index, use `add -u` (ele atualiza/remova entradas que nao existem mais no disco).
+
 ## Estruturas para criar o Histórico (Trees)
 
 Quando vamos criar um Commit de fato, precisamos agrupar os `IndexEntry` em pastas e subpastas virtuais. Para isso, criamos o conceito de "Árvores" de arquivos.

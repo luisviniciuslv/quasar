@@ -28,6 +28,17 @@ pub fn gravar_objeto(tipo: &str, conteudo: &[u8]) -> io::Result<String>
 4. **Compressão Zlib**:
    Antes de gravar, ele aperta o arquivo usando o algoritmo `Zlib`. Isso faz seu repositório ficar minúsculo, poupando espaço do HD.
 
+## Leitura segura de objetos: `ler_objeto`
+
+Ao ler um objeto, o Quasar valida a integridade antes de usar o conteudo:
+
+1. Confere se o hash tem 40 caracteres hex.
+2. Descomprime o objeto e recalcula o SHA-1 do conteudo inteiro.
+3. Garante que o hash recalculado bate com o nome do arquivo.
+4. Para blobs e commits, valida o cabecalho `<tipo> <tamanho>\0` e o tamanho declarado.
+
+Isso impede que objetos corrompidos ou adulterados passem despercebidos.
+
 ---
 
 ## Os 3 Tipos de Objetos

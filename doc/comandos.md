@@ -11,6 +11,8 @@ Se não existe universo, nós criamos um. Este comando inicializa um novo reposi
 
 **O que rola por trás das cortinas:**
 1. A função tenta achar a pasta oculta `.quasar`. Se não achar, ela cria.
+   * Se `.quasar` existir mas nao for diretorio, o comando aborta.
+   * Se existir um repositorio parcial (faltando arquivos essenciais), o comando aborta.
 2. Ela cria duas subpastas extremamente importantes:
    * `.quasar/objects/` (Aquele [Banco de Objetos](armazenamento_objetos.md) que vimos antes).
    * `.quasar/refs/heads/` (Para suportar branches futuras, tipo a `main`).
@@ -27,6 +29,7 @@ Sua ponte entre o diretório de trabalho e o próximo commit. O `add` descobre o
 2. **Performance Paralela:** Usando a biblioteca `Rayon`, ela lê arquivos novos em modo multithread (paralelo)! Para arquivos com mais de 8MB, mapeamos direto na memória (Mmap) para não explodir sua RAM.
 3. **Gerando Blobs:** Todo arquivo encontrado é comprimido (Zlib) e salvo no Object Store. Ao terminar, a função retorna o SHA-1 que acabou de gerar.
 4. **Atualizando o Index:** Com os arquivos salvos em segurança, o Quasar abre o arquivo binário `.quasar/index`, atualiza a tabela interna, registrando os arquivos e substituindo a lista antiga.
+5. **Validacao de caminho:** Alvos fora do repositório ou com `..` são rejeitados.
 
 ## 3. O Ponto de Retorno: `quasar commit <msg>`
 *(Local: `commands/commit.rs`)*
@@ -37,9 +40,12 @@ Gravar uma versão sólida no histórico. Aqui é onde as "Trees" entram em cena
 1. A função começa lendo o arquivo `.quasar/index` na memória.
 2. O método `write_tree_from_index()` (lá no `repository.rs`) varre a lista, monta pastas e subpastas virtuais e cria uma árvore gigantesca (`Tree`). Ela também salva essa Tree no Banco de Objetos.
 3. Agora precisamos descobrir quem era a versão anterior. O sistema vai no `.quasar/HEAD`, descobre o hash atual e elege esse hash como **Commit Pai** (Parent).
+   * Se o `HEAD` estiver destacado com um hash inexistente, o commit segue sem pai.
+   * Se o `HEAD` estiver invalido (ref ou hash mal formado), o commit aborta.
 4. Usamos as variáveis de ambiente (ex: `QUASAR_AUTHOR_NAME`) para colher as informações de Autoria.
 5. Finalmente, escrevemos um pequeno arquivo tipo texto (`Tree X\nParent Y\nAutor Foo\n\nMensagem`), geramos o SHA-1 dele e guardamos no Banco de Objetos.
 6. A última etapa: O `.quasar/HEAD` (ou a branch que ele aponta, tipo a `main`) é alterado e tem seu conteúdo sobreposto por este novo Hash. Parabéns, nós avançamos no tempo!
+7. Se a Tree for igual à do commit anterior, o Quasar bloqueia com "nenhuma mudança".
 
 ## 4. O Que Mudou?: `quasar diff`
 *(Local: `commands/diff.rs`)*
@@ -52,6 +58,7 @@ Como sabemos se você mexeu em algo depois do último `add`? Pela comparação.
 3. Com ambos na mão (o Blob antigo vindo do `.quasar/objects` e o arquivo real do seu disco), ela executa o famigerado algoritmo **LCS (Longest Common Subsequence - Maior Subsequência Comum)**.
 4. Esse algoritmo super inteligente constrói uma matriz comparando linha por linha para adivinhar a menor quantidade possível de adições (`+`) e remoções (`-`) necessárias para transformar a versão antiga na versão nova.
 5. Se for detectado que o arquivo é um binário (como uma imagem png que contém o byte zero), o código recusa-se a mostrar um diff em texto para não estragar seu terminal e apenas diz que "arquivos diferem".
+6. Os blobs lidos do Object Store passam por validacao de hash e de tamanho declarado.
 
 ---
 
