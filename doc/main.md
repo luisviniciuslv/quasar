@@ -47,16 +47,17 @@ Como o Git, o Quasar usa um armazenamento de objetos baseado no hash **SHA-1** d
 ```mermaid
 classDiagram
     class Blob {
-        Conteúdo do arquivo do usuário
+        +String conteudo
     }
     class Tree {
-        Lista de Blobs e outras Trees
-        (representa pastas)
+        +List arquivos_blobs
+        +List pastas_trees
     }
     class Commit {
-        Hash da Tree raiz
-        Hash do Commit pai
-        Autor e Mensagem
+        +String tree_raiz
+        +String commit_pai
+        +String autor
+        +String mensagem
     }
     
     Commit --> "1" Tree : aponta para
