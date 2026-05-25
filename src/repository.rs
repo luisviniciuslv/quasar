@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -114,10 +114,13 @@ pub fn read_index() -> io::Result<Vec<IndexEntry>> {
 		});
 	}
 
+	validate_entries(&entries)?;
+
 	Ok(entries)
 }
 
 pub fn write_index(entries: &[IndexEntry]) -> io::Result<()> {
+	validate_entries(entries)?;
 	let mut data = Vec::with_capacity(12 + entries.len() * 64);
 
 	data.extend_from_slice(&INDEX_MAGIC);
@@ -138,6 +141,25 @@ pub fn write_index(entries: &[IndexEntry]) -> io::Result<()> {
 	}
 
 	fs::write(index_path(), data)
+}
+
+fn validate_entries(entries: &[IndexEntry]) -> io::Result<()> {
+	let mut seen = HashSet::new();
+	for entry in entries {
+		if entry.path.contains('\\') {
+			return Err(io::Error::new(
+				io::ErrorKind::InvalidData,
+				"Caminho invalido no index",
+			));
+		}
+		if !seen.insert(&entry.path) {
+			return Err(io::Error::new(
+				io::ErrorKind::InvalidData,
+				"Index com caminhos duplicados",
+			));
+		}
+	}
+	Ok(())
 }
 
 fn insert_entry(root: &mut TreeNode, entry: &IndexEntry) {

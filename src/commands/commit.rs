@@ -2,7 +2,7 @@ use std::{fs, io};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use crate::repository::{read_index, write_tree_from_index};
-use crate::utils::gravar_objeto;
+use crate::utils::{gravar_objeto, ler_objeto};
 
 pub fn commit(args: Vec<String>) -> io::Result<()> {
     if args.is_empty() {
@@ -24,36 +24,42 @@ pub fn commit(args: Vec<String>) -> io::Result<()> {
     // Para o historico funcionar, precisamos do hash de 40 caracteres do commit anterior.
     let head_ref = read_head_ref()?;
     let parent_hash = if let Some(ref_path) = &head_ref {
-        if ref_path.exists() {
-            let conteudo = fs::read_to_string(ref_path)?;
-            format!("parent {}\n", conteudo.trim())
-        } else {
-            String::new()
-        }
+        read_hash_from_file(ref_path)?
     } else {
-        let head_path = Path::new(".quasar/HEAD");
-        if head_path.exists() {
-            let conteudo = fs::read_to_string(head_path)?;
-            let hash = conteudo.trim();
-            if hash.len() == 40 {
-                format!("parent {}\n", hash)
-            } else {
-                String::new()
-            }
-        } else {
-            String::new()
-        }
+        read_hash_from_file(Path::new(".quasar/HEAD"))?
     };
+
+    if let Some(parent_hash) = &parent_hash {
+        match read_commit_tree(parent_hash) {
+            Ok(parent_tree) => {
+                if parent_tree == tree_hash {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "Nenhuma mudanca para commitar",
+                    ));
+                }
+            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound && head_ref.is_none() => {
+                // Detached HEAD pode apontar para um commit ausente (ex: hash manual).
+            }
+            Err(err) => return Err(err),
+        }
+    }
 
     let (author, committer) = resolve_author_committer();
     let now = current_timestamp();
 
     // 3. Criar o objeto Commit
     // Um commit e um arquivo de texto que aponta para a Tree, para o Pai, e tem a mensagem.
+    let parent_line = parent_hash
+        .as_ref()
+        .map(|hash| format!("parent {}\n", hash))
+        .unwrap_or_default();
+
     let conteudo_commit = format!(
         "tree {}\n{}author {} {}\ncommitter {} {}\n\n{}\n",
         tree_hash,
-        parent_hash,
+        parent_line,
         author,
         now,
         committer,
@@ -88,9 +94,81 @@ fn read_head_ref() -> io::Result<Option<PathBuf>> {
     let head = head.trim();
     if let Some(rest) = head.strip_prefix("ref:") {
         let ref_path = rest.trim();
+        if !is_valid_ref_path(ref_path) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "HEAD com ref invalida",
+            ));
+        }
         return Ok(Some(Path::new(".quasar").join(ref_path)));
     }
     Ok(None)
+}
+
+fn read_hash_from_file(path: &Path) -> io::Result<Option<String>> {
+    if !path.exists() {
+        return Ok(None);
+    }
+    let conteudo = fs::read_to_string(path)?;
+    let hash = conteudo.trim();
+    if hash.is_empty() {
+        return Ok(None);
+    }
+    if !is_hash_hex(hash) {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "Hash invalido"));
+    }
+    Ok(Some(hash.to_string()))
+}
+
+fn read_commit_tree(hash: &str) -> io::Result<String> {
+    let data = ler_objeto(hash)?;
+    let null_pos = data
+        .iter()
+        .position(|b| *b == 0)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "Commit invalido"))?;
+
+    let header = String::from_utf8_lossy(&data[..null_pos]);
+    let size_str = header
+        .strip_prefix("commit ")
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "Commit invalido"))?;
+    let declared: usize = size_str
+        .parse()
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "Commit invalido"))?;
+    let body = &data[null_pos + 1..];
+    if body.len() != declared {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "Commit invalido"));
+    }
+
+    for line in String::from_utf8_lossy(body).lines() {
+        if let Some(tree_hash) = line.strip_prefix("tree ") {
+            if is_hash_hex(tree_hash) {
+                return Ok(tree_hash.to_string());
+            }
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "Commit invalido"));
+        }
+    }
+
+    Err(io::Error::new(io::ErrorKind::InvalidData, "Commit invalido"))
+}
+
+fn is_hash_hex(value: &str) -> bool {
+    value.len() == 40 && value.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+fn is_valid_ref_path(value: &str) -> bool {
+    if value.is_empty() {
+        return false;
+    }
+
+    let path = Path::new(value);
+    !path.components().any(|component| {
+        matches!(
+            component,
+            std::path::Component::Prefix(_)
+                | std::path::Component::RootDir
+                | std::path::Component::ParentDir
+        )
+    })
 }
 
 fn resolve_author_committer() -> (String, String) {
@@ -213,6 +291,19 @@ mod tests {
             let new_hash = head.trim();
             assert_eq!(new_hash.len(), 40);
             assert_ne!(new_hash, detached);
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn commit_rejects_no_changes() -> io::Result<()> {
+        with_temp_repo(|_| {
+            fs::write("a.txt", b"hello")?;
+            add(vec!["a.txt".to_string()])?;
+            commit(vec!["first".to_string()])?;
+
+            let err = commit(vec!["second".to_string()]).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
             Ok(())
         })
     }

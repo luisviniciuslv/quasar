@@ -8,20 +8,27 @@ pub fn bigbang(_args: Vec<String>) -> io::Result<()> {
     let head_file = repo_dir.join("HEAD");
     let index_file = repo_dir.join("index");
 
-    if repo_dir.exists()
-        && objects_dir.exists()
-        && heads_dir.exists()
-        && head_file.exists()
-        && index_file.exists()
-    {
-        println!("Repositorio ja inicializado em {:?}", repo_dir);
-        return Ok(());
-    }
+    if repo_dir.exists() {
+        if !repo_dir.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                ".quasar existe e nao e um diretorio",
+            ));
+        }
 
-    if repo_dir.exists() && !head_file.exists() {
+        let all_present = objects_dir.exists()
+            && heads_dir.exists()
+            && head_file.exists()
+            && index_file.exists();
+
+        if all_present {
+            println!("Repositorio ja inicializado em {:?}", repo_dir);
+            return Ok(());
+        }
+
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "Repositorio parcial detectado: faltando HEAD",
+            "Repositorio parcial detectado: faltam arquivos essenciais",
         ));
     }
 

@@ -1,8 +1,7 @@
 use std::{fs, io};
 use std::path::Path;
-use flate2::read::ZlibDecoder;
-use std::io::Read;
 use crate::repository::read_index;
+use crate::utils::ler_objeto_hash;
 
 pub fn diff(_args: Vec<String>) -> io::Result<()> {
     let entries = read_index()?;
@@ -45,21 +44,26 @@ pub fn diff(_args: Vec<String>) -> io::Result<()> {
 }
 
 fn read_blob_content(hash: &[u8; 20]) -> io::Result<Vec<u8>> {
-    let hash_hex = hex::encode(hash);
-    let (dir_name, file_name) = hash_hex.split_at(2);
-    let path = Path::new(".quasar/objects").join(dir_name).join(file_name);
-
-    let mut compressed = Vec::new();
-    fs::File::open(path)?.read_to_end(&mut compressed)?;
-    let mut decoder = ZlibDecoder::new(&compressed[..]);
-    let mut decompressed = Vec::new();
-    decoder.read_to_end(&mut decompressed)?;
+    let decompressed = ler_objeto_hash(hash)?;
 
     let null_pos = decompressed
         .iter()
         .position(|b| *b == 0)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "Blob invalido"))?;
-    Ok(decompressed[null_pos + 1..].to_vec())
+
+    let header = String::from_utf8_lossy(&decompressed[..null_pos]);
+    let size_str = header
+        .strip_prefix("blob ")
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "Blob invalido"))?;
+    let declared: usize = size_str
+        .parse()
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "Blob invalido"))?;
+    let body = decompressed[null_pos + 1..].to_vec();
+    if body.len() != declared {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "Blob invalido"));
+    }
+
+    Ok(body)
 }
 
 fn is_binary(data: &[u8]) -> bool {

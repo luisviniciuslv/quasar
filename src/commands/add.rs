@@ -29,7 +29,7 @@ pub fn add(args: Vec<String>) -> io::Result<()> {
         }
     }
 
-    let repo_root = std::env::current_dir()?;
+    let repo_root = std::env::current_dir()?.canonicalize()?;
     let ignore = IgnoreMatcher::new(&repo_root)?;
     let mut entries = read_index()?;
 
@@ -42,6 +42,12 @@ pub fn add(args: Vec<String>) -> io::Result<()> {
 
     for target in &targets {
         let path = Path::new(target);
+        if !is_safe_target(&repo_root, path)? {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Caminho fora do repositorio",
+            ));
+        }
         if path.exists() {
             collect_paths(&repo_root, path, &ignore, &mut add_paths)?;
         } else if update {
@@ -126,6 +132,30 @@ fn collect_paths(
 
 fn normalize_path(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
+}
+
+fn is_safe_target(repo_root: &Path, target: &Path) -> io::Result<bool> {
+    if target.components().any(|component| {
+        matches!(component, std::path::Component::ParentDir)
+    }) {
+        return Ok(false);
+    }
+
+    if target.is_absolute() {
+        if !target.exists() {
+            return Ok(false);
+        }
+        let canon = target.canonicalize()?;
+        return Ok(canon.starts_with(repo_root));
+    }
+
+    let joined = repo_root.join(target);
+    if joined.exists() {
+        let canon = joined.canonicalize()?;
+        return Ok(canon.starts_with(repo_root));
+    }
+
+    Ok(true)
 }
 
 fn remove_index_entries(entries: &mut Vec<crate::repository::IndexEntry>, targets: &[String]) -> usize {
