@@ -1,0 +1,41 @@
+use std::{fs, io, path::Path};
+use crate::repository::write_index;
+
+pub fn bigbang(_args: Vec<String>) -> io::Result<()> {
+    let repo_dir = Path::new(".quasar");
+    let objects_dir = repo_dir.join("objects");
+    let heads_dir = repo_dir.join("refs/heads");
+    let head_file = repo_dir.join("HEAD");
+    let index_file = repo_dir.join("index");
+
+    if repo_dir.exists()
+        && objects_dir.exists()
+        && heads_dir.exists()
+        && head_file.exists()
+        && index_file.exists()
+    {
+        println!("Repositorio ja inicializado em {:?}", repo_dir);
+        return Ok(());
+    }
+
+    if repo_dir.exists() && !head_file.exists() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Repositorio parcial detectado: faltando HEAD",
+        ));
+    }
+
+    fs::create_dir_all(&objects_dir)?;
+
+    fs::create_dir_all(&heads_dir)?;
+
+    if !head_file.exists() {
+        fs::write(&head_file, "ref: refs/heads/main\n")?;
+    }
+    write_index(&[])?;
+
+    println!("Big Bang ocorreu com sucesso! Repositório inicializado em {:?}", repo_dir);
+  
+    Ok(())
+}
+    

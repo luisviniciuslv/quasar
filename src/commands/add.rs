@@ -1,0 +1,484 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{self, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+use flate2::write::ZlibEncoder;
+use flate2::Compression;
+use sha1::{Sha1, Digest};
+use memmap2::Mmap;
+use rayon::prelude::*;
+use crate::repository::{index_entry_from_path, read_index, write_index};
+
+const LARGE_FILE_THRESHOLD: u64 = 8 * 1024 * 1024;
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+pub fn add(args: Vec<String>) -> io::Result<()> {
+    if args.is_empty() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "Especifique um arquivo para o add"));
+    }
+
+    let mut update = false;
+    let mut targets = Vec::new();
+    for arg in &args {
+        if arg == "-u" {
+            update = true;
+        } else {
+            targets.push(arg.clone());
+        }
+    }
+
+    let repo_root = std::env::current_dir()?;
+    let ignore = IgnoreMatcher::new(&repo_root)?;
+    let mut entries = read_index()?;
+
+    if update && targets.is_empty() {
+        targets = entries.iter().map(|e| e.path.clone()).collect();
+    }
+
+    let mut add_paths = Vec::new();
+    let mut remove_targets = Vec::new();
+
+    for target in &targets {
+        let path = Path::new(target);
+        if path.exists() {
+            collect_paths(&repo_root, path, &ignore, &mut add_paths)?;
+        } else if update {
+            remove_targets.push(normalize_path(path));
+        } else {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "O sistema nao pode encontrar o arquivo especificado",
+            ));
+        }
+    }
+
+    if add_paths.is_empty() && remove_targets.is_empty() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "Nenhum arquivo encontrado"));
+    }
+
+    let results: io::Result<Vec<(String, [u8; 20])>> = add_paths
+        .par_iter()
+        .map(|path| {
+            let hash_hex = write_blob_object(path)?;
+            let hash_bytes: [u8; 20] = hex::decode(&hash_hex)
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "Hash invalido"))?
+                .try_into()
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "Hash invalido"))?;
+            Ok((path.to_string_lossy().to_string(), hash_bytes))
+        })
+        .collect();
+
+    let results = results?;
+    let mut map: BTreeMap<String, usize> = entries
+        .iter()
+        .enumerate()
+        .map(|(i, e)| (e.path.clone(), i))
+        .collect();
+
+    let added_count = results.len();
+    for (path_string, hash_bytes) in results {
+        let entry = index_entry_from_path(Path::new(&path_string), hash_bytes)?;
+        if let Some(idx) = map.get(&entry.path).copied() {
+            entries[idx] = entry;
+        } else {
+            map.insert(entry.path.clone(), entries.len());
+            entries.push(entry);
+        }
+    }
+
+    let removed_count = remove_index_entries(&mut entries, &remove_targets);
+
+    write_index(&entries)?;
+
+    println!(
+        "{} arquivo(s) adicionados, {} removido(s) do index",
+        added_count,
+        removed_count
+    );
+
+    Ok(())
+}
+
+fn collect_paths(
+    repo_root: &Path,
+    path: &Path,
+    ignore: &IgnoreMatcher,
+    output: &mut Vec<PathBuf>,
+) -> io::Result<()> {
+    if path.is_dir() {
+        if ignore.is_ignored(repo_root, path, true) {
+            return Ok(());
+        }
+        for entry in fs::read_dir(path)? {
+            let entry = entry?;
+            collect_paths(repo_root, &entry.path(), ignore, output)?;
+        }
+    } else if path.is_file() {
+        if !ignore.is_ignored(repo_root, path, false) {
+            output.push(path.to_path_buf());
+        }
+    }
+
+    Ok(())
+}
+
+fn normalize_path(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
+fn remove_index_entries(entries: &mut Vec<crate::repository::IndexEntry>, targets: &[String]) -> usize {
+    if targets.is_empty() {
+        return 0;
+    }
+
+    let mut removed = 0usize;
+    let mut i = 0usize;
+    while i < entries.len() {
+        let path = &entries[i].path;
+        if targets.iter().any(|t| is_same_or_child(path, t)) {
+            entries.swap_remove(i);
+            removed += 1;
+        } else {
+            i += 1;
+        }
+    }
+
+    removed
+}
+
+fn is_same_or_child(path: &str, target: &str) -> bool {
+    if path == target {
+        return true;
+    }
+    let mut target = target.to_string();
+    if target.ends_with('/') {
+        target.pop();
+    }
+    path.starts_with(&(target + "/"))
+}
+
+fn write_blob_object(path: &Path) -> io::Result<String> {
+    let metadata = fs::metadata(path)?;
+    let size = metadata.len();
+    let header = format!("blob {}\0", size);
+
+    let tmp_path = temp_object_path()?;
+    if let Some(parent) = tmp_path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+
+    let file = fs::File::create(&tmp_path)?;
+    let mut encoder = ZlibEncoder::new(file, Compression::fast());
+
+    let mut hasher = Sha1::new();
+    hasher.update(header.as_bytes());
+    encoder.write_all(header.as_bytes())?;
+
+    if size >= LARGE_FILE_THRESHOLD {
+        let file = fs::File::open(path)?;
+        let mmap = unsafe { Mmap::map(&file)? };
+        hasher.update(&mmap);
+        encoder.write_all(&mmap)?;
+    } else {
+        let file = fs::File::open(path)?;
+        let mut reader = BufReader::new(file);
+        let mut buffer = [0u8; 64 * 1024];
+        loop {
+            let read = reader.read(&mut buffer)?;
+            if read == 0 {
+                break;
+            }
+            hasher.update(&buffer[..read]);
+            encoder.write_all(&buffer[..read])?;
+        }
+    }
+
+    encoder.finish()?;
+
+    let hash_hex = hex::encode(hasher.finalize());
+    let (dir_name, file_name) = hash_hex.split_at(2);
+    let blob_dir = Path::new(".quasar/objects").join(dir_name);
+    let blob_path = blob_dir.join(file_name);
+
+    if blob_path.exists() {
+        let _ = fs::remove_file(&tmp_path);
+        return Ok(hash_hex);
+    }
+
+    fs::create_dir_all(&blob_dir)?;
+    if let Err(err) = fs::rename(&tmp_path, &blob_path) {
+        if blob_path.exists() {
+            let _ = fs::remove_file(&tmp_path);
+        } else {
+            return Err(err);
+        }
+    }
+
+    Ok(hash_hex)
+}
+
+fn temp_object_path() -> io::Result<PathBuf> {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    Ok(Path::new(".quasar/objects")
+        .join("tmp")
+        .join(format!("tmp-{}-{}", nanos, counter)))
+}
+
+struct IgnorePattern {
+    pattern: String,
+    anchored: bool,
+    dir_only: bool,
+    has_slash: bool,
+}
+
+struct IgnoreMatcher {
+    patterns: Vec<IgnorePattern>,
+}
+
+impl IgnoreMatcher {
+    fn new(repo_root: &Path) -> io::Result<Self> {
+        let mut patterns = Vec::new();
+
+        let defaults = [
+            (".quasar", true),
+            ("target", true),
+            (".git", true),
+            ("node_modules", true),
+            (".quasarignore", false),
+        ];
+        for (name, dir_only) in defaults {
+            patterns.push(IgnorePattern {
+                pattern: name.to_string(),
+                anchored: false,
+                dir_only,
+                has_slash: false,
+            });
+        }
+
+        let ignore_path = repo_root.join(".quasarignore");
+        if ignore_path.exists() {
+            let content = fs::read_to_string(ignore_path)?;
+            for line in content.lines() {
+                let line = line.trim();
+                if line.is_empty() || line.starts_with('#') {
+                    continue;
+                }
+                let mut pattern = line.to_string();
+                let dir_only = pattern.ends_with('/');
+                if dir_only {
+                    pattern.pop();
+                }
+                let anchored = pattern.starts_with('/');
+                if anchored {
+                    pattern.remove(0);
+                }
+                let has_slash = pattern.contains('/');
+                patterns.push(IgnorePattern {
+                    pattern,
+                    anchored,
+                    dir_only,
+                    has_slash,
+                });
+            }
+        }
+
+        Ok(Self { patterns })
+    }
+
+    fn is_ignored(&self, repo_root: &Path, path: &Path, is_dir: bool) -> bool {
+        let rel = match path.strip_prefix(repo_root) {
+            Ok(p) => normalize_path(p),
+            Err(_) => normalize_path(path),
+        };
+        let rel = rel.trim_start_matches("./");
+
+        for pattern in &self.patterns {
+            if pattern.dir_only && !is_dir {
+                continue;
+            }
+            let candidate = if pattern.anchored || pattern.has_slash {
+                rel
+            } else {
+                rel.rsplit('/').next().unwrap_or(rel)
+            };
+            if glob_match(&pattern.pattern, candidate) {
+                return true;
+            }
+        }
+
+        false
+    }
+}
+
+fn glob_match(pattern: &str, text: &str) -> bool {
+    let p = pattern.as_bytes();
+    let t = text.as_bytes();
+    let mut pi = 0usize;
+    let mut ti = 0usize;
+    let mut star = None;
+    let mut match_i = 0usize;
+
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == b'?' || p[pi] == t[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == b'*' {
+            star = Some(pi);
+            match_i = ti;
+            pi += 1;
+        } else if let Some(star_i) = star {
+            pi = star_i + 1;
+            match_i += 1;
+            ti = match_i;
+        } else {
+            return false;
+        }
+    }
+
+    while pi < p.len() && p[pi] == b'*' {
+        pi += 1;
+    }
+
+    pi == p.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+    use std::{fs, io};
+    use crate::commands::bigbang::bigbang;
+    use crate::repository::read_index;
+
+    fn with_temp_repo<F>(f: F) -> io::Result<()>
+    where
+        F: FnOnce(&Path) -> io::Result<()>,
+    {
+        let _lock = crate::test_support::lock_cwd();
+        let base = std::env::temp_dir();
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let repo_path = base.join(format!("quasar-add-test-{}", nanos));
+        fs::create_dir_all(&repo_path)?;
+
+        let original = std::env::current_dir()?;
+        std::env::set_current_dir(&repo_path)?;
+        bigbang(Vec::new())?;
+
+        let result = f(&repo_path);
+
+        std::env::set_current_dir(original)?;
+        let _ = fs::remove_dir_all(&repo_path);
+
+        result
+    }
+
+    #[test]
+    fn add_single_file_updates_index() -> io::Result<()> {
+        with_temp_repo(|_| {
+            fs::write("a.txt", b"hello")?;
+            add(vec!["a.txt".to_string()])?;
+
+            let entries = read_index()?;
+            assert_eq!(entries.len(), 1);
+            assert!(entries[0].path.ends_with("a.txt"));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn add_directory_is_recursive_and_skips_quasar() -> io::Result<()> {
+        with_temp_repo(|_| {
+            fs::create_dir_all("src")?;
+            fs::write("src/one.txt", b"1")?;
+            fs::write("src/two.txt", b"2")?;
+            fs::create_dir_all(".quasar/objects")?;
+            fs::write(".quasar/ignored.txt", b"x")?;
+
+            add(vec!["src".to_string()])?;
+
+            let entries = read_index()?;
+            assert_eq!(entries.len(), 2);
+            assert!(entries.iter().all(|e| !e.path.contains(".quasar")));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn add_large_file_uses_mmap_path() -> io::Result<()> {
+        with_temp_repo(|_| {
+            let size = LARGE_FILE_THRESHOLD + 1024;
+            let data = vec![b'a'; size as usize];
+            fs::write("big.bin", &data)?;
+
+            add(vec!["big.bin".to_string()])?;
+
+            let entries = read_index()?;
+            assert_eq!(entries.len(), 1);
+
+            let hash_hex = hex::encode(entries[0].hash);
+            let (dir_name, file_name) = hash_hex.split_at(2);
+            let obj_path = Path::new(".quasar/objects").join(dir_name).join(file_name);
+            assert!(obj_path.exists());
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn add_update_removes_deleted_files() -> io::Result<()> {
+        with_temp_repo(|_| {
+            fs::write("gone.txt", b"bye")?;
+            add(vec!["gone.txt".to_string()])?;
+
+            fs::remove_file("gone.txt")?;
+            add(vec!["-u".to_string(), "gone.txt".to_string()])?;
+
+            let entries = read_index()?;
+            assert!(entries.is_empty());
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn add_update_without_targets_uses_index() -> io::Result<()> {
+        with_temp_repo(|_| {
+            fs::write("keep.txt", b"ok")?;
+            fs::write("remove.txt", b"no")?;
+            add(vec!["keep.txt".to_string()])?;
+            add(vec!["remove.txt".to_string()])?;
+
+            fs::remove_file("remove.txt")?;
+            add(vec!["-u".to_string()])?;
+
+            let entries = read_index()?;
+            assert_eq!(entries.len(), 1);
+            assert!(entries[0].path.ends_with("keep.txt"));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn add_respects_quasarignore() -> io::Result<()> {
+        with_temp_repo(|_| {
+            fs::write(".quasarignore", "*.log\n/skip.txt\n")?;
+            fs::write("keep.txt", b"ok")?;
+            fs::write("skip.txt", b"no")?;
+            fs::write("debug.log", b"no")?;
+
+            add(vec![".".to_string()])?;
+
+            let entries = read_index()?;
+            assert_eq!(entries.len(), 1);
+            assert!(entries[0].path.ends_with("keep.txt"));
+            Ok(())
+        })
+    }
+}
