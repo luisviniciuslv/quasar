@@ -48,7 +48,11 @@ graph TD
 
 ### O Banco de Dados de Objetos (Object Store)
 
-Como o Git, o Quasar usa um armazenamento de objetos baseado no hash **SHA-1** do conteúdo, que é salvo comprimido usando **Zlib**.
+Como o Git, o Quasar usa um armazenamento de objetos baseado no hash **SHA-1** do conteúdo, que é salvo comprimido usando **Zlib**. Os objetos ficam separados por tipo nas pastas:
+
+- `.quasar/objects/blobs`
+- `.quasar/objects/trees`
+- `.quasar/objects/commits`
 
 ```mermaid
 classDiagram

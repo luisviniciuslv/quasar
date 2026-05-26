@@ -81,7 +81,7 @@ Enquanto `TreeNode` serve para **escrever** uma árvore, `TreeEntry` serve para 
 
 ```rust
 struct TreeEntry {
-    mode: String,     // Permissões do arquivo/pasta (ex: "40000" para diretório, "100644" para arquivo)
+    mode: u32,        // Permissoes do arquivo/pasta (ex: 0o40000 para diretorio, 0o100644 para arquivo)
     name: String,     // Nome do arquivo ou pasta (ex: "main.rs")
     hash_hex: String, // O Hash SHA-1 de 40 caracteres convertido do formato binário
     is_tree: bool,    // Flag que indica se é uma sub-pasta
