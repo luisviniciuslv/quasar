@@ -4,6 +4,9 @@ use crate::repository::write_index;
 pub fn bigbang(_args: Vec<String>) -> io::Result<()> {
     let repo_dir = Path::new(".quasar");
     let objects_dir = repo_dir.join("objects");
+    let blobs_dir = objects_dir.join("blobs");
+    let trees_dir = objects_dir.join("trees");
+    let commits_dir = objects_dir.join("commits");
     let heads_dir = repo_dir.join("refs/heads");
     let head_file = repo_dir.join("HEAD");
     let index_file = repo_dir.join("index");
@@ -33,6 +36,9 @@ pub fn bigbang(_args: Vec<String>) -> io::Result<()> {
     }
 
     fs::create_dir_all(&objects_dir)?;
+    fs::create_dir_all(&blobs_dir)?;
+    fs::create_dir_all(&trees_dir)?;
+    fs::create_dir_all(&commits_dir)?;
 
     fs::create_dir_all(&heads_dir)?;
 

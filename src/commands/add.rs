@@ -10,6 +10,7 @@ use sha1::{Sha1, Digest};
 use memmap2::Mmap;
 use rayon::prelude::*;
 use crate::repository::{index_entry_from_path, read_index, write_index};
+use crate::utils::{object_base_dir, object_path_for_type};
 
 const LARGE_FILE_THRESHOLD: u64 = 8 * 1024 * 1024;
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -282,16 +283,16 @@ fn write_blob_object(path: &Path) -> io::Result<String> {
     encoder.finish()?;
 
     let hash_hex = hex::encode(hasher.finalize());
-    let (dir_name, file_name) = hash_hex.split_at(2);
-    let blob_dir = Path::new(".quasar/objects").join(dir_name);
-    let blob_path = blob_dir.join(file_name);
+    let blob_path = object_path_for_type("blob", &hash_hex)?;
 
     if blob_path.exists() {
         let _ = fs::remove_file(&tmp_path);
         return Ok(hash_hex);
     }
 
-    fs::create_dir_all(&blob_dir)?;
+    if let Some(parent) = blob_path.parent() {
+        fs::create_dir_all(parent)?;
+    }
     if let Err(err) = fs::rename(&tmp_path, &blob_path) {
         if blob_path.exists() {
             let _ = fs::remove_file(&tmp_path);
@@ -309,7 +310,7 @@ fn temp_object_path() -> io::Result<PathBuf> {
         .unwrap_or_default()
         .as_nanos();
     let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    Ok(Path::new(".quasar/objects")
+    Ok(object_base_dir("blob")?
         .join("tmp")
         .join(format!("tmp-{}-{}", nanos, counter)))
 }
@@ -484,7 +485,7 @@ mod tests {
             fs::create_dir_all("src")?;
             fs::write("src/one.txt", b"1")?;
             fs::write("src/two.txt", b"2")?;
-            fs::create_dir_all(".quasar/objects")?;
+            fs::create_dir_all(".quasar/objects/blobs")?;
             fs::write(".quasar/ignored.txt", b"x")?;
 
             add(vec!["src".to_string()])?;
@@ -509,8 +510,7 @@ mod tests {
             assert_eq!(entries.len(), 1);
 
             let hash_hex = hex::encode(entries[0].hash);
-            let (dir_name, file_name) = hash_hex.split_at(2);
-            let obj_path = Path::new(".quasar/objects").join(dir_name).join(file_name);
+            let obj_path = object_path_for_type("blob", &hash_hex)?;
             assert!(obj_path.exists());
             Ok(())
         })

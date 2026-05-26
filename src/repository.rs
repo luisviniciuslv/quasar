@@ -259,7 +259,7 @@ mod tests {
 
 		let original = std::env::current_dir()?;
 		std::env::set_current_dir(&repo_path)?;
-		fs::create_dir_all(Path::new(".quasar/objects"))?;
+		fs::create_dir_all(Path::new(".quasar/objects/trees"))?;
 		fs::create_dir_all(Path::new(".quasar/refs/heads"))?;
 		fs::write(Path::new(".quasar/HEAD"), "ref: refs/heads/main\n")?;
 
@@ -353,8 +353,7 @@ mod tests {
 			let root_hash = write_tree_from_index(&entries)?;
 			assert_eq!(root_hash.len(), 40);
 
-			let (dir_name, file_name) = root_hash.split_at(2);
-			let obj_path = Path::new(".quasar/objects").join(dir_name).join(file_name);
+			let obj_path = crate::utils::object_path_for_type("tree", &root_hash)?;
 			assert!(obj_path.exists());
 
 			let decompressed = read_object_decompressed(&obj_path)?;
@@ -368,8 +367,7 @@ mod tests {
 				.map(|(_, _, hash)| *hash)
 				.unwrap();
 			let dir_hash_hex = hex::encode(dir_hash);
-			let (dir_name, file_name) = dir_hash_hex.split_at(2);
-			let dir_obj_path = Path::new(".quasar/objects").join(dir_name).join(file_name);
+			let dir_obj_path = crate::utils::object_path_for_type("tree", &dir_hash_hex)?;
 			assert!(dir_obj_path.exists());
 
 			let dir_decompressed = read_object_decompressed(&dir_obj_path)?;

@@ -227,8 +227,7 @@ mod tests {
     }
 
     fn read_object_raw(hash_hex: &str) -> io::Result<Vec<u8>> {
-        let (dir_name, file_name) = hash_hex.split_at(2);
-        let path = Path::new(".quasar/objects").join(dir_name).join(file_name);
+        let path = crate::utils::object_path_for_type("commit", hash_hex)?;
         let mut compressed = Vec::new();
         fs::File::open(path)?.read_to_end(&mut compressed)?;
         let mut decoder = flate2::read::ZlibDecoder::new(&compressed[..]);

@@ -1,6 +1,6 @@
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use crate::repository::read_index;
 use crate::utils::ler_objeto;
 
@@ -64,29 +64,38 @@ fn copy_objects_uncompressed(src: &Path, dst: &Path) -> io::Result<()> {
         ));
     }
 
-    for entry in fs::read_dir(src)? {
-        let entry = entry?;
-        let dir_path = entry.path();
-        if !dir_path.is_dir() {
-            continue;
-        }
+    let roots = object_roots(src)?;
+    for (label, root) in roots {
+        let target_root = if label == "legacy" { dst.to_path_buf() } else { dst.join(&label) };
+        fs::create_dir_all(&target_root)?;
 
-        let dir_name = entry.file_name().to_string_lossy().to_string();
-        let target_dir = dst.join(&dir_name);
-        fs::create_dir_all(&target_dir)?;
-
-        for obj_entry in fs::read_dir(&dir_path)? {
-            let obj_entry = obj_entry?;
-            let obj_path = obj_entry.path();
-            if !obj_path.is_file() {
+        for entry in fs::read_dir(&root)? {
+            let entry = entry?;
+            let dir_path = entry.path();
+            if !dir_path.is_dir() {
                 continue;
             }
 
-            let file_name = obj_entry.file_name().to_string_lossy().to_string();
-            let hash = format!("{}{}", dir_name, file_name);
-            let data = ler_objeto(&hash)?;
-            let target_path = target_dir.join(&file_name);
-            fs::write(target_path, data)?;
+            let dir_name = entry.file_name().to_string_lossy().to_string();
+            if dir_name == "tmp" {
+                continue;
+            }
+            let target_dir = target_root.join(&dir_name);
+            fs::create_dir_all(&target_dir)?;
+
+            for obj_entry in fs::read_dir(&dir_path)? {
+                let obj_entry = obj_entry?;
+                let obj_path = obj_entry.path();
+                if !obj_path.is_file() {
+                    continue;
+                }
+
+                let file_name = obj_entry.file_name().to_string_lossy().to_string();
+                let hash = format!("{}{}", dir_name, file_name);
+                let data = ler_objeto(&hash)?;
+                let target_path = target_dir.join(&file_name);
+                fs::write(target_path, data)?;
+            }
         }
     }
 
@@ -95,33 +104,43 @@ fn copy_objects_uncompressed(src: &Path, dst: &Path) -> io::Result<()> {
 
 fn dump_objects_to_files(src: &Path, dst: &Path) -> io::Result<()> {
     fs::create_dir_all(dst)?;
-    let mut dir_names = Vec::new();
-    for entry in fs::read_dir(src)? {
-        let entry = entry?;
-        if entry.path().is_dir() {
-            dir_names.push(entry.file_name().to_string_lossy().to_string());
-        }
-    }
-    dir_names.sort();
+    let roots = object_roots(src)?;
+    for (label, root) in roots {
+        let dst_root = if label == "legacy" { dst.to_path_buf() } else { dst.join(&label) };
+        fs::create_dir_all(&dst_root)?;
 
-    for dir_name in dir_names {
-        let dir_path = src.join(&dir_name);
-        let dst_dir = dst.join(&dir_name);
-        fs::create_dir_all(&dst_dir)?;
-        let mut file_names = Vec::new();
-        for obj_entry in fs::read_dir(&dir_path)? {
-            let obj_entry = obj_entry?;
-            if obj_entry.path().is_file() {
-                file_names.push(obj_entry.file_name().to_string_lossy().to_string());
+        let mut dir_names = Vec::new();
+        for entry in fs::read_dir(&root)? {
+            let entry = entry?;
+            if entry.path().is_dir() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if name == "tmp" {
+                    continue;
+                }
+                dir_names.push(name);
             }
         }
-        file_names.sort();
+        dir_names.sort();
 
-        for file_name in file_names {
-            let hash = format!("{}{}", dir_name, file_name);
-            let data = ler_objeto(&hash)?;
-            let target_path = dst_dir.join(format!("{}.txt", file_name));
-            dump_object_to_file(&hash, &data, &target_path)?;
+        for dir_name in dir_names {
+            let dir_path = root.join(&dir_name);
+            let dst_dir = dst_root.join(&dir_name);
+            fs::create_dir_all(&dst_dir)?;
+            let mut file_names = Vec::new();
+            for obj_entry in fs::read_dir(&dir_path)? {
+                let obj_entry = obj_entry?;
+                if obj_entry.path().is_file() {
+                    file_names.push(obj_entry.file_name().to_string_lossy().to_string());
+                }
+            }
+            file_names.sort();
+
+            for file_name in file_names {
+                let hash = format!("{}{}", dir_name, file_name);
+                let data = ler_objeto(&hash)?;
+                let target_path = dst_dir.join(format!("{}.txt", file_name));
+                dump_object_to_file(&hash, &data, &target_path)?;
+            }
         }
     }
 
@@ -223,4 +242,24 @@ fn dump_index_to_file(target_path: &Path) -> io::Result<()> {
     }
 
     fs::write(target_path, output)
+}
+
+fn object_roots(src: &Path) -> io::Result<Vec<(String, PathBuf)>> {
+    let types = ["blobs", "trees", "commits"];
+    let mut roots = Vec::new();
+    let mut typed = false;
+
+    for name in types {
+        let dir = src.join(name);
+        if dir.exists() {
+            typed = true;
+            roots.push((name.to_string(), dir));
+        }
+    }
+
+    if typed {
+        return Ok(roots);
+    }
+
+    Ok(vec![("legacy".to_string(), src.to_path_buf())])
 }
