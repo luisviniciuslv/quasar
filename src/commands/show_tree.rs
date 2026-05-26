@@ -73,7 +73,15 @@ fn print_tree(hash: &str, prefix: &str) -> io::Result<()> {
             entry.name.clone()
         };
         let kind = if entry.is_tree { "tree" } else { "blob" };
-        println!("{}{}{} ({}) {}", prefix, branch, name, kind, short_hash(&entry.hash_hex));
+        println!(
+            "{}{}{} ({}) {:o} {}",
+            prefix,
+            branch,
+            name,
+            kind,
+            entry.mode,
+            short_hash(&entry.hash_hex)
+        );
         if entry.is_tree {
             let next_prefix = if is_last {
                 format!("{}    ", prefix)
@@ -88,7 +96,7 @@ fn print_tree(hash: &str, prefix: &str) -> io::Result<()> {
 }
 
 struct TreeEntry {
-    mode: String,
+    mode: u32,
     name: String,
     hash_hex: String,
     is_tree: bool,
@@ -103,8 +111,11 @@ fn parse_tree_entries(body: &[u8]) -> io::Result<Vec<TreeEntry>> {
             .iter()
             .position(|b| *b == b' ')
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "Tree invalida"))?;
-        let mode = String::from_utf8_lossy(&body[i..i + mode_end]).to_string();
+        let mode_text = String::from_utf8_lossy(&body[i..i + mode_end]).to_string();
         i += mode_end + 1;
+
+        let mode = u32::from_str_radix(&mode_text, 8)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "Tree invalida"))?;
 
         let name_end = body[i..]
             .iter()
@@ -120,10 +131,10 @@ fn parse_tree_entries(body: &[u8]) -> io::Result<Vec<TreeEntry>> {
         i += 20;
 
         entries.push(TreeEntry {
-            mode: mode.clone(),
+            mode,
             name,
             hash_hex,
-            is_tree: mode == "40000",
+            is_tree: mode == 0o40000,
         });
     }
 

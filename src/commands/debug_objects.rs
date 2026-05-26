@@ -1,6 +1,7 @@
 use std::fs;
 use std::io;
 use std::path::Path;
+use crate::repository::read_index;
 use crate::utils::ler_objeto;
 
 pub fn debug_objects(_args: Vec<String>) -> io::Result<()> {
@@ -27,6 +28,7 @@ pub fn debug_objects(_args: Vec<String>) -> io::Result<()> {
     copy_quasar_tree(src_repo, dst_repo)?;
     copy_objects_uncompressed(&src_objects, &dst_objects)?;
     dump_objects_to_files(&src_objects, &dst_repo.join("objects-text"))?;
+    dump_index_to_file(&dst_repo.join("index.txt"))?;
 
     println!("Repositorio debug criado em {:?}", dst_repo);
 
@@ -199,4 +201,26 @@ fn dump_hex_body(body: &[u8], output: &mut String) {
         output.push_str(&hex);
         output.push('\n');
     }
+}
+
+fn dump_index_to_file(target_path: &Path) -> io::Result<()> {
+    let mut entries = read_index()?;
+    entries.sort_by(|a, b| a.path.cmp(&b.path));
+
+    let mut output = String::new();
+    if entries.is_empty() {
+        output.push_str("Index vazio\n");
+        fs::write(target_path, output)?;
+        return Ok(());
+    }
+
+    for entry in entries {
+        let hash_hex = hex::encode(entry.hash);
+        output.push_str(&format!(
+            "{:06o} {} {} {} {}\n",
+            entry.mode, entry.mtime_secs, entry.size, hash_hex, entry.path
+        ));
+    }
+
+    fs::write(target_path, output)
 }
