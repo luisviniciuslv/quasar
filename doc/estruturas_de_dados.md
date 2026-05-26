@@ -74,11 +74,27 @@ struct FileEntry {
 
 **Como interage:** Pegamos cada caminho salvo num `IndexEntry` (por exemplo: `"src/commands/add.rs"`) e quebramos ele. Criamos um `TreeNode` para a raiz, dentro dele criamos um `TreeNode` chamado `"src"`, depois um chamado `"commands"`, e lá no final colocamos o `FileEntry` chamado `"add.rs"`. Essa organização em árvore é essencial para o armazenamento eficiente de código.
 
+### 3. `TreeEntry` (Leitura das Trees)
+*(Local: `commands/show_tree.rs`)*
+
+Enquanto `TreeNode` serve para **escrever** uma árvore, `TreeEntry` serve para **ler** e interpretar o conteúdo bruto de volta.
+
+```rust
+struct TreeEntry {
+    mode: String,     // Permissões do arquivo/pasta (ex: "40000" para diretório, "100644" para arquivo)
+    name: String,     // Nome do arquivo ou pasta (ex: "main.rs")
+    hash_hex: String, // O Hash SHA-1 de 40 caracteres convertido do formato binário
+    is_tree: bool,    // Flag que indica se é uma sub-pasta
+}
+```
+
+**Como interage:** No comando `quasar show-tree`, nós lemos o bloco de bytes puro de uma Tree armazenada. O programa precisa procurar os espaços vazios e os bytes nulos para separar o modo, nome e os exatos 20 bytes do hash em binário, montando um `TreeEntry` para podermos apresentar as informações na tela de forma amigável.
+
 ## Estruturas do Ignorador de Arquivos (`.quasarignore`)
 
 Igual ao `.gitignore`, o projeto tem o arquivo para ignorar lixo e binários não desejados.
 
-### 3. `IgnorePattern` e `IgnoreMatcher`
+### 4. `IgnorePattern` e `IgnoreMatcher`
 *(Local: `commands/add.rs`)*
 
 ```rust
@@ -97,7 +113,7 @@ struct IgnoreMatcher {
 
 ## Estrutura da Linha de Comando (CLI)
 
-### 4. `Cli`
+### 5. `Cli`
 *(Local: `main.rs`)*
 
 Tudo começa aqui. Essa estrutura captura os comandos e opções que você digitou no seu terminal.

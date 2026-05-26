@@ -2,7 +2,7 @@
 
 A melhor forma de entender o projeto de ponta a ponta é ver o que acontece cada vez que digitamos um comando no terminal. 
 
-Neste documento, dissecaremos os quatro comandos vitais. Todo o código deles fica dentro da pasta `src/commands/`.
+Neste documento, dissecaremos os comandos vitais e de inspeção do sistema. Todo o código deles fica dentro da pasta `src/commands/`.
 
 ## 1. O Início de Tudo: `quasar bigbang`
 *(Local: `commands/bigbang.rs`)*
@@ -59,6 +59,28 @@ Como sabemos se você mexeu em algo depois do último `add`? Pela comparação.
 4. Esse algoritmo super inteligente constrói uma matriz comparando linha por linha para adivinhar a menor quantidade possível de adições (`+`) e remoções (`-`) necessárias para transformar a versão antiga na versão nova.
 5. Se for detectado que o arquivo é um binário (como uma imagem png que contém o byte zero), o código recusa-se a mostrar um diff em texto para não estragar seu terminal e apenas diz que "arquivos diferem".
 6. Os blobs lidos do Object Store passam por validacao de hash e de tamanho declarado.
+
+## 5. Visualizando a Estrutura: `quasar show-tree [hash]`
+*(Local: `commands/show_tree.rs`)*
+
+Às vezes queremos ver como o Quasar está guardando nossas pastas no Object Store. O `show-tree` exibe graficamente essa árvore.
+
+**O que rola por trás das cortinas:**
+1. A função tenta descobrir qual árvore exibir. Se você passar um hash explícito, ele usa. Se não, ele lê o `.quasar/HEAD`, acha o commit atual e extrai a árvore principal dele.
+2. Com o hash da `Tree` em mãos, a função carrega o objeto do disco usando `ler_objeto()`.
+3. O binário da Tree é destrinchado em componentes lógicos (`TreeEntry`), separando o modo, o nome e o hash de cada item.
+4. Para cada item (seja sub-árvore ou arquivo/blob), ela imprime formatado (com galhos tipo `|--` ou `\`--`) e, se for um diretório, chama a si mesma recursivamente.
+
+## 6. O Raio-X do Banco: `quasar debug-objects`
+*(Local: `commands/debug_objects.rs`)*
+
+Uma ferramenta essencial para entender os internos, focada na inspeção física dos arquivos comprimidos em `.quasar/objects`.
+
+**O que rola por trás das cortinas:**
+1. A função não altera o seu repositório oficial. Em vez disso, ela cria uma cópia espelho chamada `.quasar-debug`.
+2. Todos os objetos que estavam comprimidos com Zlib são extraídos e gravados na forma de arquivos descompactados (com seus cabeçalhos originais, como `blob 150\0`) dentro de `.quasar-debug/objects/`.
+3. Adicionalmente, cria a pasta `.quasar-debug/objects-text/`. Para cada objeto, ela escreve uma versão traduzida para leitura humana (`.txt`).
+4. Um blob de texto pode ser lido normalmente; um commit é exibido em texto; já um blob binário (como uma imagem) gera um hex dump, tudo para facilitar os estudos!
 
 ---
 

@@ -6,7 +6,7 @@ Este documento é o ponto de partida (o `main`) para entender o projeto de ponta
 
 ## O que é o Quasar?
 
-O **Quasar** é um sistema de controle de versão distribuído, construído em **Rust**. Ele é inspirado no Git e implementa de forma simplificada as operações fundamentais para versionamento de código: iniciar um repositório, adicionar arquivos ao palco (staging/index), criar commits e visualizar diferenças (diffs).
+O **Quasar** é um sistema de controle de versão distribuído, construído em **Rust**. Ele é inspirado no Git e implementa de forma simplificada as operações fundamentais para versionamento de código: iniciar um repositório, adicionar arquivos ao palco (staging/index), criar commits, visualizar diferenças (diffs) e inspecionar a estrutura de diretórios e objetos internos.
 
 ## Arquitetura do Projeto
 
@@ -22,6 +22,8 @@ graph TD
     B -->|add| D[commands::add]
     B -->|commit| E[commands::commit]
     B -->|diff| F[commands::diff]
+    B -->|show-tree| L[commands::show_tree]
+    B -->|debug-objects| M[commands::debug_objects]
     
     C -->|Cria estrutura| G[(Repositório .quasar)]
     
@@ -35,9 +37,13 @@ graph TD
     F -->|Lê Index e Blobs| I
     F -->|Compara com o Workspace| K[Arquivos Locais]
     
+    L -->|Lê HEAD e Objects| N(utils::ler_objeto)
+    M -->|Copia e Descomprime Objects| G
+    
     H -->|Grava arquivos| G
     I -->|Lê/Grava .quasar/index| G
     J --> G
+    N --> G
 ```
 
 ### O Banco de Dados de Objetos (Object Store)
@@ -72,4 +78,4 @@ Para aprofundar seu entendimento, dividimos os detalhes técnicos em documentos 
 
 1. **[Estruturas de Dados Básicas](estruturas_de_dados.md)**: Entenda as structs (modelos) que usamos para representar o `Index`, as `Trees` de arquivos e o tratamento do `.quasarignore`.
 2. **[Gerenciamento e Armazenamento de Objetos](armazenamento_objetos.md)**: Descubra como os arquivos são lidos, comprimidos com Zlib, hasheados com SHA-1 e gravados no disco.
-3. **[Fluxo de Comandos (CLI)](comandos.md)**: Uma jornada detalhada por cada comando disponível (`bigbang`, `add`, `commit`, `diff`) e suas funções internas.
+3. **[Fluxo de Comandos (CLI)](comandos.md)**: Uma jornada detalhada por cada comando disponível (`bigbang`, `add`, `commit`, `diff`, `show-tree`, `debug-objects`) e suas funções internas.
