@@ -267,12 +267,12 @@ struct IgnorePattern {
     has_slash: bool,
 }
 
-struct IgnoreMatcher {
+pub(crate) struct IgnoreMatcher {
     patterns: Vec<IgnorePattern>,
 }
 
 impl IgnoreMatcher {
-    fn new(repo_root: &Path) -> io::Result<Self> {
+    pub(crate) fn new(repo_root: &Path) -> io::Result<Self> {
         let mut patterns = Vec::new();
 
         let defaults = [
@@ -321,7 +321,7 @@ impl IgnoreMatcher {
         Ok(Self { patterns })
     }
 
-    fn is_ignored(&self, repo_root: &Path, path: &Path, is_dir: bool) -> bool {
+    pub(crate) fn is_ignored(&self, repo_root: &Path, path: &Path, is_dir: bool) -> bool {
         let rel = match path.strip_prefix(repo_root) {
             Ok(p) => normalize_path(p),
             Err(_) => normalize_path(path),

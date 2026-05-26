@@ -1,17 +1,14 @@
+use std::collections::HashSet;
 use std::{fs, io};
 use std::path::Path;
+use crate::commands::add::IgnoreMatcher;
 use crate::repository::read_index;
 use crate::utils::ler_objeto_hash;
 
 pub fn diff(_args: Vec<String>) -> io::Result<()> {
     let entries = read_index()?;
-    if entries.is_empty() {
-        println!("Index vazio");
-        return Ok(());
-    }
-
     let mut any = false;
-    for entry in entries {
+    for entry in &entries {
         let path = Path::new(&entry.path);
         let blob = read_blob_content(&entry.hash)?;
 
@@ -36,11 +33,77 @@ pub fn diff(_args: Vec<String>) -> io::Result<()> {
         print_text_diff(&entry.path, &blob, &working);
     }
 
+    let untracked = list_untracked_files()?;
+    if !untracked.is_empty() {
+        any = true;
+        for path in untracked {
+            println!("new file: {}", path);
+        }
+    }
+
     if !any {
-        println!("Sem diferencas");
+        if entries.is_empty() {
+            println!("Index vazio");
+        } else {
+            println!("Sem diferencas");
+        }
     }
 
     Ok(())
+}
+
+fn list_untracked_files() -> io::Result<Vec<String>> {
+    let repo_root = std::env::current_dir()?.canonicalize()?;
+    let ignore = IgnoreMatcher::new(&repo_root)?;
+    let entries = read_index()?;
+    let tracked: HashSet<String> = entries.into_iter().map(|e| e.path).collect();
+
+    let mut out = Vec::new();
+    collect_untracked(&repo_root, &repo_root, &ignore, &tracked, &mut out)?;
+    out.sort();
+    Ok(out)
+}
+
+fn collect_untracked(
+    repo_root: &Path,
+    dir: &Path,
+    ignore: &IgnoreMatcher,
+    tracked: &HashSet<String>,
+    out: &mut Vec<String>,
+) -> io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        let metadata = entry.metadata()?;
+
+        if metadata.is_dir() {
+            if ignore.is_ignored(repo_root, &path, true) {
+                continue;
+            }
+            collect_untracked(repo_root, &path, ignore, tracked, out)?;
+            continue;
+        }
+
+        if !metadata.is_file() {
+            continue;
+        }
+
+        if ignore.is_ignored(repo_root, &path, false) {
+            continue;
+        }
+
+        let rel = path.strip_prefix(repo_root).unwrap_or(&path);
+        let rel = normalize_path(rel);
+        if !tracked.contains(&rel) {
+            out.push(rel);
+        }
+    }
+
+    Ok(())
+}
+
+fn normalize_path(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
 }
 
 fn read_blob_content(hash: &[u8; 20]) -> io::Result<Vec<u8>> {
