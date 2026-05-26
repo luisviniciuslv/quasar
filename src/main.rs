@@ -10,6 +10,8 @@ use commands::bigbang::bigbang;
 use commands::add::add;
 use commands::commit::commit;
 use commands::diff::diff;
+use commands::debug_objects::debug_objects;
+use commands::show_tree::show_tree;
 
 #[derive(Parser)]
 struct Cli {
@@ -39,6 +41,16 @@ fn main() {
         "diff" => {
             if let Err(e) = diff(req.args) {
                 eprintln!("Erro ao executar diff: {}", e);
+            }
+        },
+        "debug-objects" => {
+            if let Err(e) = debug_objects(req.args) {
+                eprintln!("Erro ao criar o repositorio debug: {}", e);
+            }
+        },
+        "show-tree" => {
+            if let Err(e) = show_tree(req.args) {
+                eprintln!("Erro ao executar show-tree: {}", e);
             }
         },
         _ => println!("Unknown command: {}", req.command),

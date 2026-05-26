@@ -36,7 +36,11 @@ fn index_path() -> PathBuf {
 }
 
 fn normalize_path(path: &Path) -> String {
-	path.to_string_lossy().replace('\\', "/")
+	let mut normalized = path.to_string_lossy().replace('\\', "/");
+	if normalized.starts_with("//?/") {
+		normalized = normalized.trim_start_matches("//?/").to_string();
+	}
+	normalized.trim_start_matches("./").to_string()
 }
 
 fn file_mtime_secs(metadata: &fs::Metadata) -> io::Result<i64> {
@@ -47,14 +51,22 @@ fn file_mtime_secs(metadata: &fs::Metadata) -> io::Result<i64> {
 	Ok(duration.as_secs() as i64)
 }
 
-pub fn index_entry_from_path(path: &Path, hash: [u8; 20]) -> io::Result<IndexEntry> {
+pub fn index_entry_from_path(
+	repo_root: &Path,
+	path: &Path,
+	hash: [u8; 20],
+) -> io::Result<IndexEntry> {
 	let metadata = fs::metadata(path)?;
 	let mode = if metadata.permissions().readonly() { 0o100444 } else { 0o100644 };
 	let mtime_secs = file_mtime_secs(&metadata)?;
 	let size = metadata.len();
+	let rel = match path.strip_prefix(repo_root) {
+		Ok(p) => normalize_path(p),
+		Err(_) => normalize_path(path),
+	};
 
 	Ok(IndexEntry {
-		path: normalize_path(path),
+		path: rel,
 		mode,
 		mtime_secs,
 		size,

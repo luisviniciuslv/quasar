@@ -33,6 +33,8 @@ pub fn add(args: Vec<String>) -> io::Result<()> {
     let ignore = IgnoreMatcher::new(&repo_root)?;
     let mut entries = read_index()?;
 
+    normalize_entries(&mut entries, &repo_root);
+
     if update && targets.is_empty() {
         targets = entries.iter().map(|e| e.path.clone()).collect();
     }
@@ -51,7 +53,7 @@ pub fn add(args: Vec<String>) -> io::Result<()> {
         if path.exists() {
             collect_paths(&repo_root, path, &ignore, &mut add_paths)?;
         } else if update {
-            remove_targets.push(normalize_path(path));
+            remove_targets.push(to_relative_path(&repo_root, path));
         } else {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
@@ -64,7 +66,7 @@ pub fn add(args: Vec<String>) -> io::Result<()> {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "Nenhum arquivo encontrado"));
     }
 
-    let results: io::Result<Vec<(String, [u8; 20])>> = add_paths
+    let results: io::Result<Vec<(PathBuf, [u8; 20])>> = add_paths
         .par_iter()
         .map(|path| {
             let hash_hex = write_blob_object(path)?;
@@ -72,7 +74,7 @@ pub fn add(args: Vec<String>) -> io::Result<()> {
                 .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "Hash invalido"))?
                 .try_into()
                 .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "Hash invalido"))?;
-            Ok((path.to_string_lossy().to_string(), hash_bytes))
+            Ok((path.to_path_buf(), hash_bytes))
         })
         .collect();
 
@@ -84,8 +86,8 @@ pub fn add(args: Vec<String>) -> io::Result<()> {
         .collect();
 
     let added_count = results.len();
-    for (path_string, hash_bytes) in results {
-        let entry = index_entry_from_path(Path::new(&path_string), hash_bytes)?;
+    for (path_buf, hash_bytes) in results {
+        let entry = index_entry_from_path(&repo_root, &path_buf, hash_bytes)?;
         if let Some(idx) = map.get(&entry.path).copied() {
             entries[idx] = entry;
         } else {
@@ -131,7 +133,59 @@ fn collect_paths(
 }
 
 fn normalize_path(path: &Path) -> String {
-    path.to_string_lossy().replace('\\', "/")
+    let mut normalized = path.to_string_lossy().replace('\\', "/");
+    if normalized.starts_with("//?/") {
+        normalized = normalized.trim_start_matches("//?/").to_string();
+    }
+    normalized.trim_start_matches("./").to_string()
+}
+
+fn normalize_entries(entries: &mut [crate::repository::IndexEntry], repo_root: &Path) {
+    for entry in entries {
+        let path = Path::new(&entry.path);
+        entry.path = to_relative_path(repo_root, path);
+    }
+}
+
+fn to_relative_path(repo_root: &Path, path: &Path) -> String {
+    if path.is_absolute() || is_windows_abs(path) {
+        match path.strip_prefix(repo_root) {
+            Ok(p) => normalize_path(p),
+            Err(_) => {
+                let path_norm = normalize_path(path);
+                let repo_norm = normalize_path(repo_root);
+                if starts_with_path(&path_norm, &repo_norm) {
+                    path_norm[repo_norm.len()..]
+                        .trim_start_matches('/')
+                        .to_string()
+                } else {
+                    path_norm
+                }
+            }
+        }
+    } else {
+        normalize_path(path)
+    }
+}
+
+fn starts_with_path(path: &str, prefix: &str) -> bool {
+    if cfg!(windows) {
+        path.to_ascii_lowercase().starts_with(&prefix.to_ascii_lowercase())
+    } else {
+        path.starts_with(prefix)
+    }
+}
+
+fn is_windows_abs(path: &Path) -> bool {
+    let s = path.to_string_lossy();
+    let bytes = s.as_bytes();
+    if bytes.len() < 3 {
+        return false;
+    }
+    let drive = bytes[0];
+    bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/')
+        && (drive as char).is_ascii_alphabetic()
 }
 
 fn is_safe_target(repo_root: &Path, target: &Path) -> io::Result<bool> {
@@ -384,7 +438,7 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
     use std::{fs, io};
     use crate::commands::bigbang::bigbang;
-    use crate::repository::read_index;
+    use crate::repository::{read_index, write_index, IndexEntry};
 
     fn with_temp_repo<F>(f: F) -> io::Result<()>
     where
@@ -508,6 +562,53 @@ mod tests {
             let entries = read_index()?;
             assert_eq!(entries.len(), 1);
             assert!(entries[0].path.ends_with("keep.txt"));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn add_stores_relative_paths() -> io::Result<()> {
+        with_temp_repo(|_| {
+            fs::create_dir_all("dir")?;
+            fs::write("dir/file.txt", b"data")?;
+
+            add(vec![".".to_string()])?;
+
+            let entries = read_index()?;
+            assert_eq!(entries.len(), 1);
+            assert_eq!(entries[0].path, "dir/file.txt");
+            assert!(!entries[0].path.contains('\\'));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn add_normalizes_absolute_paths_in_index() -> io::Result<()> {
+        with_temp_repo(|repo_root| {
+            fs::write("keep.txt", b"ok")?;
+
+            let hash_hex = write_blob_object(Path::new("keep.txt"))?;
+            let hash_bytes: [u8; 20] = hex::decode(&hash_hex)
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "Hash invalido"))?
+                .try_into()
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "Hash invalido"))?;
+
+            let abs = repo_root.join("keep.txt");
+            let abs_norm = abs.to_string_lossy().replace('\\', "/");
+            let entry = IndexEntry {
+                path: abs_norm,
+                mode: 0o100644,
+                mtime_secs: 0,
+                size: 0,
+                hash: hash_bytes,
+            };
+            write_index(&[entry])?;
+
+            add(vec!["-u".to_string()])?;
+
+            let entries = read_index()?;
+            assert_eq!(entries.len(), 1);
+            assert_eq!(entries[0].path, "keep.txt");
             Ok(())
         })
     }

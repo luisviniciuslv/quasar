@@ -85,7 +85,7 @@ pub fn commit(args: Vec<String>) -> io::Result<()> {
     Ok(())
 }
 
-fn read_head_ref() -> io::Result<Option<PathBuf>> {
+pub(crate) fn read_head_ref() -> io::Result<Option<PathBuf>> {
     let head_path = Path::new(".quasar/HEAD");
     if !head_path.exists() {
         return Ok(None);
@@ -105,7 +105,7 @@ fn read_head_ref() -> io::Result<Option<PathBuf>> {
     Ok(None)
 }
 
-fn read_hash_from_file(path: &Path) -> io::Result<Option<String>> {
+pub(crate) fn read_hash_from_file(path: &Path) -> io::Result<Option<String>> {
     if !path.exists() {
         return Ok(None);
     }
@@ -120,7 +120,7 @@ fn read_hash_from_file(path: &Path) -> io::Result<Option<String>> {
     Ok(Some(hash.to_string()))
 }
 
-fn read_commit_tree(hash: &str) -> io::Result<String> {
+pub(crate) fn read_commit_tree(hash: &str) -> io::Result<String> {
     let data = ler_objeto(hash)?;
     let null_pos = data
         .iter()
@@ -151,7 +151,7 @@ fn read_commit_tree(hash: &str) -> io::Result<String> {
     Err(io::Error::new(io::ErrorKind::InvalidData, "Commit invalido"))
 }
 
-fn is_hash_hex(value: &str) -> bool {
+pub(crate) fn is_hash_hex(value: &str) -> bool {
     value.len() == 40 && value.chars().all(|c| c.is_ascii_hexdigit())
 }
 

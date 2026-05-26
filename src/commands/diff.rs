@@ -291,4 +291,33 @@ mod tests {
             Ok(())
         })
     }
+
+    #[test]
+    fn list_untracked_files_reports_new_files() -> io::Result<()> {
+        with_temp_repo(|_| {
+            fs::write("novo.txt", b"conteudo")?;
+
+            let untracked = list_untracked_files()?;
+            assert!(untracked.contains(&"novo.txt".to_string()));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn list_untracked_files_skips_tracked_and_ignored() -> io::Result<()> {
+        with_temp_repo(|_| {
+            fs::write("track.txt", b"ok")?;
+            add(vec!["track.txt".to_string()])?;
+
+            fs::write(".quasarignore", "*.log\n")?;
+            fs::write("debug.log", b"ignore")?;
+            fs::write("novo.txt", b"exibe")?;
+
+            let untracked = list_untracked_files()?;
+            assert!(untracked.contains(&"novo.txt".to_string()));
+            assert!(!untracked.contains(&"track.txt".to_string()));
+            assert!(!untracked.contains(&"debug.log".to_string()));
+            Ok(())
+        })
+    }
 }

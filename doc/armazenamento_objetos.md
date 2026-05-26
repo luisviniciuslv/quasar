@@ -28,6 +28,12 @@ pub fn gravar_objeto(tipo: &str, conteudo: &[u8]) -> io::Result<String>
 4. **Compressão Zlib**:
    Antes de gravar, ele aperta o arquivo usando o algoritmo `Zlib`. Isso faz seu repositório ficar minúsculo, poupando espaço do HD.
 
+## Comando debug-objects
+
+Para fins de estudo, use `quasar debug-objects`. Ele cria uma pasta `.quasar-debug` identica a `.quasar`, mas com os objetos em `.quasar-debug/objects` **sem compressao** (o arquivo gravado e exatamente o conteudo descomprimido com o cabecalho `<tipo> <tamanho>\0`).
+
+O comando tambem grava uma versao legivel em `.quasar-debug/objects-text/`. Para `commit` e `blob` (texto), o corpo aparece em texto. Para `tree`, ele lista linhas no formato `modo hash nome`. Se o blob nao for texto, ele aparece como dump hexadecimal.
+
 ## Leitura segura de objetos: `ler_objeto`
 
 Ao ler um objeto, o Quasar valida a integridade antes de usar o conteudo:
