@@ -2,7 +2,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use crate::repository::read_index;
-use crate::utils::ler_objeto;
+use crate::repo::objects::ler_objeto;
+use crate::domain::hash::ObjectId;
 
 pub fn debug_objects(_args: Vec<String>) -> io::Result<()> {
     let src_repo = Path::new(".quasar");
@@ -91,7 +92,9 @@ fn copy_objects_uncompressed(src: &Path, dst: &Path) -> io::Result<()> {
                 }
 
                 let file_name = obj_entry.file_name().to_string_lossy().to_string();
-                let hash = format!("{}{}", dir_name, file_name);
+                let hash_str = format!("{}{}", dir_name, file_name);
+                let hash = ObjectId::from_hex(&hash_str)
+                    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
                 let data = ler_objeto(&hash)?;
                 let target_path = target_dir.join(&file_name);
                 fs::write(target_path, data)?;
@@ -136,10 +139,12 @@ fn dump_objects_to_files(src: &Path, dst: &Path) -> io::Result<()> {
             file_names.sort();
 
             for file_name in file_names {
-                let hash = format!("{}{}", dir_name, file_name);
+                let hash_str = format!("{}{}", dir_name, file_name);
+                let hash = ObjectId::from_hex(&hash_str)
+                    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
                 let data = ler_objeto(&hash)?;
                 let target_path = dst_dir.join(format!("{}.txt", file_name));
-                dump_object_to_file(&hash, &data, &target_path)?;
+                dump_object_to_file(&hash_str, &data, &target_path)?;
             }
         }
     }
@@ -234,7 +239,7 @@ fn dump_index_to_file(target_path: &Path) -> io::Result<()> {
     }
 
     for entry in entries {
-        let hash_hex = hex::encode(entry.hash);
+        let hash_hex = entry.hash.to_hex();
         output.push_str(&format!(
             "{:06o} {} {} {} {}\n",
             entry.mode, entry.mtime_secs, entry.size, hash_hex, entry.path

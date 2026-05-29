@@ -1,6 +1,8 @@
 mod commands;
-mod utils;
 mod repository;
+mod services;
+mod repo;
+mod domain;
 
 #[cfg(test)]
 mod test_support;
