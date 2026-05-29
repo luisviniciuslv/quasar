@@ -9,7 +9,7 @@ Aqui explicamos de forma simples as principais estruturas usadas na arquitetura.
 A ponte principal entre seus arquivos de trabalho locais e os "Commits" é o **Index** (também chamado de palco/staging area).
 
 ### 1. `IndexEntry` (O Astro Principal)
-*(Local: `repository.rs`)*
+*(Local: `src/domain/index.rs`)*
 
 Sempre que você faz um `quasar add <arquivo>`, nós guardamos uma referência dele no Index. Essa referência é a estrutura `IndexEntry`.
 
@@ -17,9 +17,9 @@ Sempre que você faz um `quasar add <arquivo>`, nós guardamos uma referência d
 pub struct IndexEntry {
     pub path: String,       // Caminho do arquivo (ex: "src/main.rs")
     pub mode: u32,          // Permissão (se é leitura/escrita, ex: 0o100644)
-    pub mtime_secs: i64,    // Quando foi modificado pela última vez (timestamp)
+    pub mtime_secs: u64,    // Quando foi modificado pela última vez (timestamp)
     pub size: u64,          // O tamanho do arquivo em bytes
-    pub hash: [u8; 20],     // O SHA-1 do conteúdo do arquivo (Blob)
+    pub hash: ObjectId,     // O ID do objeto contendo o hash SHA-1 do arquivo
 }
 ```
 **Como interage:** Toda vez que executamos `read_index()`, nós pegamos o arquivo binário oculto em `.quasar/index` e transformamos em uma lista (Vetor) contendo vários `IndexEntry`. Quando fazemos o commit, transformamos essa lista em uma **Tree**.
@@ -56,46 +56,46 @@ O que isso significa na pratica?
 Quando vamos criar um Commit de fato, precisamos agrupar os `IndexEntry` em pastas e subpastas virtuais. Para isso, criamos o conceito de "Árvores" de arquivos.
 
 ### 2. `TreeNode` e `FileEntry`
-*(Local: `repository.rs`)*
+*(Local: `src/domain/index.rs`)*
 
 Estas estruturas servem apenas para organizar os arquivos do Index hierarquicamente na memória antes de gravar tudo no `.quasar/objects`.
 
 ```rust
-struct TreeNode {
-    files: BTreeMap<String, FileEntry>, // Lista de arquivos que moram nesta pasta
-    dirs: BTreeMap<String, TreeNode>,   // Sub-pastas que moram dentro desta pasta
+pub(crate) struct TreeNode {
+    pub(crate) files: BTreeMap<String, FileEntry>, // Lista de arquivos que moram nesta pasta
+    pub(crate) dirs: BTreeMap<String, TreeNode>,   // Sub-pastas que moram dentro desta pasta
 }
 
-struct FileEntry {
-    mode: u32,
-    hash: [u8; 20], // O mesmo hash SHA-1 do arquivo
+pub(crate) struct FileEntry {
+    pub(crate) mode: u32,
+    pub(crate) hash: ObjectId, // O ID do objeto (hash SHA-1)
 }
 ```
 
 **Como interage:** Pegamos cada caminho salvo num `IndexEntry` (por exemplo: `"src/commands/add.rs"`) e quebramos ele. Criamos um `TreeNode` para a raiz, dentro dele criamos um `TreeNode` chamado `"src"`, depois um chamado `"commands"`, e lá no final colocamos o `FileEntry` chamado `"add.rs"`. Essa organização em árvore é essencial para o armazenamento eficiente de código.
 
 ### 3. `TreeEntry` (Leitura das Trees)
-*(Local: `commands/show_tree.rs`)*
+*(Local: `src/domain/tree.rs`)*
 
-Enquanto `TreeNode` serve para **escrever** uma árvore, `TreeEntry` serve para **ler** e interpretar o conteúdo bruto de volta.
+Instanciado ao ler e interpretar o conteúdo bruto de volta.
 
 ```rust
-struct TreeEntry {
-    mode: u32,        // Permissoes do arquivo/pasta (ex: 0o40000 para diretorio, 0o100644 para arquivo)
-    name: String,     // Nome do arquivo ou pasta (ex: "main.rs")
-    hash_hex: String, // O Hash SHA-1 de 40 caracteres convertido do formato binário
-    is_tree: bool,    // Flag que indica se é uma sub-pasta
+pub(crate) struct TreeEntry {
+    pub(crate) mode: u32,      // Permissoes do arquivo/pasta (ex: 0o40000 para diretorio, 0o100644 para arquivo)
+    pub(crate) name: String,   // Nome do arquivo ou pasta (ex: "main.rs")
+    pub(crate) hash: ObjectId, // O ID do objeto contendo o hash de 20 bytes em binário
+    pub(crate) is_tree: bool,  // Flag que indica se é uma sub-pasta
 }
 ```
 
-**Como interage:** No comando `quasar show-tree`, nós lemos o bloco de bytes puro de uma Tree armazenada. O programa precisa procurar os espaços vazios e os bytes nulos para separar o modo, nome e os exatos 20 bytes do hash em binário, montando um `TreeEntry` para podermos apresentar as informações na tela de forma amigável.
+**Como interage:** No comando `quasar show-tree`, nós lemos o bloco de bytes puro de uma Tree armazenada. O programa precisa separar o modo, nome e os bytes do hash, montando um `TreeEntry` para podermos apresentar as informações na tela de forma amigável.
 
 ## Estruturas do Ignorador de Arquivos (`.quasarignore`)
 
 Igual ao `.gitignore`, o projeto tem o arquivo para ignorar lixo e binários não desejados.
 
 ### 4. `IgnorePattern` e `IgnoreMatcher`
-*(Local: `commands/add.rs`)*
+*(Local: `src/services/add_service.rs`)*
 
 ```rust
 struct IgnorePattern {
@@ -109,6 +109,7 @@ struct IgnoreMatcher {
     patterns: Vec<IgnorePattern>, // Lista de todas as regras
 }
 ```
+
 **Como interage:** Quando fazemos `quasar add .`, ele varre todas as suas pastas locais. Para cada pasta ou arquivo, ele pergunta pro `IgnoreMatcher`: *"Ei, o usuário mandou ignorar isso?"*. Se a resposta for "Sim", nós nem processamos o arquivo.
 
 ## Estrutura da Linha de Comando (CLI)

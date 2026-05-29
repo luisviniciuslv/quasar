@@ -12,15 +12,15 @@ Os objetos são separados por tipo:
 
 ## A Função Canivete Suíço: `gravar_objeto`
 
-Nossa magia preta está toda concentrada no arquivo `utils.rs`, na função `gravar_objeto`.
+Nossa magia preta está toda concentrada no arquivo `src/repo/objects.rs`, na função `gravar_objeto`.
 
 Quando queremos gravar algo (seja um trecho de código ou a própria estrutura das pastas), passamos pra essa função:
 1. O **tipo** do objeto (Blob, Tree ou Commit)
 2. O **conteúdo** em bytes.
 
 ```rust
-// Local: utils.rs
-pub fn gravar_objeto(tipo: &str, conteudo: &[u8]) -> io::Result<String>
+// Local: src/repo/objects.rs
+pub fn gravar_objeto(tipo: &str, conteudo: &[u8]) -> io::Result<ObjectId>
 ```
 
 ### O Que Essa Função Faz Exatamente?
@@ -68,7 +68,7 @@ Trees resolvem o problema que os Blobs deixam em aberto: os nomes e as pastas! U
 * O Hash SHA-1 correspondente daquele conteudo
 * Diretorios usam o modo `40000` e apontam para outras Trees
 
-(As Trees são processadas através da função `write_tree_from_index` em `repository.rs`).
+(As Trees são processadas através da função `write_tree_from_index` em `src/repo/tree.rs`).
 
 ### 3. Commit (O Selo de Tempo)
 Um Commit é o "checkpoint". Ele é só um arquivo de texto muito curto (armazenado também como um objeto no `.quasar/objects/commits`) que aponta para:

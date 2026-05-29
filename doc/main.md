@@ -10,40 +10,49 @@ O **Quasar** é um sistema de controle de versão distribuído, construído em *
 
 ## Arquitetura do Projeto
 
-O projeto segue um fluxo clássico de linha de comando (CLI), onde a função `main` recebe os argumentos e despacha para os comandos específicos. Os dados do repositório são armazenados em uma pasta oculta `.quasar`, que atua como o coração do banco de dados de objetos.
+O projeto segue uma arquitetura em camadas limpa (Clean Architecture), projetada para separar a interface do usuário (CLI) das regras de negócio (Serviços e Domínio) e detalhes de armazenamento (Repositório).
 
 Aqui está um diagrama de como os componentes principais interagem:
 
 ```mermaid
 graph TD
-    A[Usuário CLI] -->|Comando| B(main.rs)
+    A[Usuário CLI] -->|Comando| B(commands::*)
     
-    B -->|bigbang| C[commands::bigbang]
-    B -->|add| D[commands::add]
-    B -->|commit| E[commands::commit]
-    B -->|diff| F[commands::diff]
-    B -->|show-tree| L[commands::show_tree]
-    B -->|debug-objects| M[commands::debug_objects]
-    
-    C -->|Cria estrutura| G[(Repositório .quasar)]
-    
-    D -->|Lê arquivos, gera Blobs| H(utils::gravar_objeto)
-    D -->|Atualiza Index| I[repository::write_index]
-    
-    E -->|Lê Index, cria Tree e Commit| I
-    E -->|Salva Commit| H
-    E -->|Atualiza| J(.quasar/HEAD)
-    
-    F -->|Lê Index e Blobs| I
-    F -->|Compara com o Workspace| K[Arquivos Locais]
-    
-    L -->|Lê HEAD e Objects| N(utils::ler_objeto)
-    M -->|Copia e Descomprime Objects| G
-    
-    H -->|Grava arquivos| G
-    I -->|Lê/Grava .quasar/index| G
-    J --> G
-    N --> G
+    subgraph Camada CLI (src/commands/)
+        B -->|bigbang| C[commands::bigbang]
+        B -->|add| D[commands::add]
+        B -->|commit| E[commands::commit]
+        B -->|diff| F[commands::diff]
+        B -->|show-tree| L[commands::show_tree]
+        B -->|debug-objects| M[commands::debug_objects]
+    end
+
+    subgraph Camada de Serviços (src/services/)
+        C --> BS[services::bigbang_service]
+        D --> AS[services::add_service]
+        E --> CS[services::commit_service]
+        F --> DS[services::diff_service]
+        L --> STS[services::show_tree_service]
+    end
+
+    subgraph Camada de Repositório (src/repo/)
+        BS -->|Cria estrutura| G[(Repositório .quasar)]
+        AS -->|Grava Blobs| RO[repo::objects::gravar_objeto]
+        AS -->|Atualiza Index| RI[repo::index::write_index]
+        CS -->|Lê Index, cria Tree e Commit| RI
+        CS -->|Salva Tree| RT[repo::tree::write_tree_from_index]
+        CS -->|Salva Commit| RC[repo::objects::write_commit]
+        DS -->|Lê Index e Blobs| RI
+        STS -->|Lê HEAD e Objects| RO
+        M -->|Copia e Descomprime Objects| RO
+    end
+
+    subgraph Camada de Domínio (src/domain/)
+        RI & RT & CS & DS & STS -->|Usa Modelos e Regras| DM[domain::*]
+    end
+
+    RO -->|Grava/Lê arquivos| G
+    RI -->|Lê/Grava .quasar/index| G
 ```
 
 ### O Banco de Dados de Objetos (Object Store)

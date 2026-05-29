@@ -1,11 +1,10 @@
 # Os Comandos do Quasar
 
 A melhor forma de entender o projeto de ponta a ponta é ver o que acontece cada vez que digitamos um comando no terminal. 
-
-Neste documento, dissecaremos os comandos vitais e de inspeção do sistema. Todo o código deles fica dentro da pasta `src/commands/`.
+Neste documento, dissecaremos os comandos vitais e de inspeção do sistema. A camada de entrada dos comandos CLI fica dentro da pasta `src/commands/`, mas toda a lógica de negócios e orquestração de fato foi delegada para a pasta `src/services/`.
 
 ## 1. O Início de Tudo: `quasar bigbang`
-*(Local: `commands/bigbang.rs`)*
+*(Local: `src/commands/bigbang.rs` e `src/services/bigbang_service.rs`)*
 
 Se não existe universo, nós criamos um. Este comando inicializa um novo repositório vazio.
 
@@ -24,35 +23,35 @@ Se não existe universo, nós criamos um. Este comando inicializa um novo reposi
 5. Um arquivo de `index` vazio (tamanho 0) também nasce aqui, esperando pra ser alimentado.
 
 ## 2. Preparando o Palco: `quasar add <arquivo>`
-*(Local: `commands/add.rs`)*
+*(Local: `src/commands/add.rs` e `src/services/add_service.rs`)*
 
 Sua ponte entre o diretório de trabalho e o próximo commit. O `add` descobre o que você alterou e guarda no banco de dados com antecedência.
 
 **O que rola por trás das cortinas:**
 1. **Rastreamento:** A função lê tudo no seu diretório de trabalho e filtra regras ignoradas (consultando o `IgnoreMatcher` que lê o `.quasarignore`).
 2. **Performance Paralela:** Usando a biblioteca `Rayon`, ela lê arquivos novos em modo multithread (paralelo)! Para arquivos com mais de 8MB, mapeamos direto na memória (Mmap) para não explodir sua RAM.
-3. **Gerando Blobs:** Todo arquivo encontrado é comprimido (Zlib) e salvo em `.quasar/objects/blobs`. A escrita usa arquivos temporarios em `.quasar/objects/blobs/tmp` e depois faz `rename` atomico. Ao terminar, a função retorna o SHA-1 que acabou de gerar.
+3. **Gerando Blobs:** Todo arquivo encontrado é comprimido (Zlib) e salvo em `.quasar/objects/blobs`. A escrita usa arquivos temporarios em `.quasar/objects/blobs/tmp` e depois faz `rename` atomico. Ao terminar, a função retorna o `ObjectId` que acabou de gerar.
 4. **Atualizando o Index:** Com os arquivos salvos em segurança, o Quasar abre o arquivo binário `.quasar/index`, atualiza a tabela interna, registrando os arquivos e substituindo a lista antiga.
 5. **Validacao de caminho:** Alvos fora do repositório ou com `..` são rejeitados.
 
 ## 3. O Ponto de Retorno: `quasar commit <msg>`
-*(Local: `commands/commit.rs`)*
+*(Local: `src/commands/commit.rs` e `src/services/commit_service.rs`)*
 
 Gravar uma versão sólida no histórico. Aqui é onde as "Trees" entram em cena.
 
 **O que rola por trás das cortinas:**
 1. A função começa lendo o arquivo `.quasar/index` na memória.
-2. O método `write_tree_from_index()` (lá no `repository.rs`) varre a lista, monta pastas e subpastas virtuais e cria uma árvore gigantesca (`Tree`). Ela também salva essa Tree no Banco de Objetos em `.quasar/objects/trees`.
+2. O método `write_tree_from_index()` (lá no `src/repo/tree.rs`) varre a lista, monta pastas e subpastas virtuais e cria uma árvore gigantesca (`Tree`). Ela também salva essa Tree no Banco de Objetos em `.quasar/objects/trees`.
 3. Agora precisamos descobrir quem era a versão anterior. O sistema vai no `.quasar/HEAD`, descobre o hash atual e elege esse hash como **Commit Pai** (Parent).
    * Se o `HEAD` estiver destacado com um hash inexistente, o commit segue sem pai.
    * Se o `HEAD` estiver invalido (ref ou hash mal formado), o commit aborta.
 4. Usamos as variáveis de ambiente (ex: `QUASAR_AUTHOR_NAME`) para colher as informações de Autoria.
-5. Finalmente, escrevemos um pequeno arquivo tipo texto (`Tree X\nParent Y\nAutor Foo\n\nMensagem`), geramos o SHA-1 dele e guardamos em `.quasar/objects/commits`.
+5. Finalmente, escrevemos um pequeno arquivo tipo texto (`Tree X\nParent Y\nAutor Foo\n\nMensagem`), geramos o `ObjectId` dele e guardamos em `.quasar/objects/commits`.
 6. A última etapa: O `.quasar/HEAD` (ou a branch que ele aponta, tipo a `main`) é alterado e tem seu conteúdo sobreposto por este novo Hash. Parabéns, nós avançamos no tempo!
 7. Se a Tree for igual à do commit anterior, o Quasar bloqueia com "nenhuma mudança".
 
 ## 4. O Que Mudou?: `quasar diff`
-*(Local: `commands/diff.rs`)*
+*(Local: `src/commands/diff.rs` e `src/services/diff_service.rs`)*
 
 Como sabemos se você mexeu em algo depois do último `add`? Pela comparação.
 
@@ -65,7 +64,7 @@ Como sabemos se você mexeu em algo depois do último `add`? Pela comparação.
 6. Os blobs lidos do Object Store passam por validacao de hash e de tamanho declarado.
 
 ## 5. Visualizando a Estrutura: `quasar show-tree [hash]`
-*(Local: `commands/show_tree.rs`)*
+*(Local: `src/commands/show_tree.rs` e `src/services/show_tree_service.rs`)*
 
 Às vezes queremos ver como o Quasar está guardando nossas pastas no Object Store. O `show-tree` exibe graficamente essa árvore.
 
@@ -76,7 +75,7 @@ Como sabemos se você mexeu em algo depois do último `add`? Pela comparação.
 4. Para cada item (seja sub-árvore ou arquivo/blob), ela imprime formatado (com galhos tipo `|--` ou `\`--`) e, se for um diretório, chama a si mesma recursivamente.
 
 ## 6. O Raio-X do Banco: `quasar debug-objects`
-*(Local: `commands/debug_objects.rs`)*
+*(Local: `src/commands/debug_objects.rs`)*
 
 Uma ferramenta essencial para entender os internos, focada na inspeção física dos arquivos comprimidos em `.quasar/objects`.
 
