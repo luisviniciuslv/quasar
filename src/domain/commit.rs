@@ -1,8 +1,10 @@
-// Como funciona: representa os campos essenciais para serializar um commit.
+// Como funciona: representa os campos essenciais para serializar e ler um commit.
 // Papel no codigo: isola o formato do commit da logica de orquestracao.
 
+use crate::domain::error::{DomainError, DomainResult};
 use crate::domain::hash::ObjectId;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CommitMeta {
     pub(crate) tree: ObjectId,
     pub(crate) parent: Option<ObjectId>,
@@ -31,6 +33,67 @@ pub(crate) fn build_commit_content(commit: &CommitMeta) -> String {
         commit.timestamp,
         commit.message
     )
+}
+
+// Como funciona: interpreta o payload de um objeto commit (sem header) em CommitMeta.
+// Papel no codigo: permite ler historico, mensagens e trees de commits existentes.
+pub(crate) fn parse_commit_content(body: &[u8]) -> DomainResult<CommitMeta> {
+    let text = std::str::from_utf8(body).map_err(|_| DomainError::InvalidCommit)?;
+    let (headers_part, msg_part) = match text.split_once("\n\n") {
+        Some((h, m)) => (h, m),
+        None => (text, ""),
+    };
+
+    let mut tree: Option<ObjectId> = None;
+    let mut parent: Option<ObjectId> = None;
+    let mut author = String::new();
+    let mut committer = String::new();
+    let mut timestamp = String::new();
+
+    for line in headers_part.lines() {
+        if let Some(tree_hex) = line.strip_prefix("tree ") {
+            tree = Some(ObjectId::from_hex(tree_hex.trim()).map_err(|_| DomainError::InvalidCommit)?);
+        } else if let Some(parent_hex) = line.strip_prefix("parent ") {
+            if parent.is_none() {
+                parent = Some(
+                    ObjectId::from_hex(parent_hex.trim()).map_err(|_| DomainError::InvalidCommit)?,
+                );
+            }
+        } else if let Some(raw_author) = line.strip_prefix("author ") {
+            let (sig, ts) = split_signature_and_timestamp(raw_author);
+            author = sig;
+            if timestamp.is_empty() {
+                timestamp = ts;
+            }
+        } else if let Some(raw_committer) = line.strip_prefix("committer ") {
+            let (sig, ts) = split_signature_and_timestamp(raw_committer);
+            committer = sig;
+            if !ts.is_empty() {
+                timestamp = ts;
+            }
+        }
+    }
+
+    let tree = tree.ok_or(DomainError::InvalidCommit)?;
+    let message = msg_part.trim_end_matches(&['\n', '\r'][..]).to_string();
+
+    Ok(CommitMeta {
+        tree,
+        parent,
+        author,
+        committer,
+        message,
+        timestamp,
+    })
+}
+
+fn split_signature_and_timestamp(raw: &str) -> (String, String) {
+    if let Some(end_email) = raw.rfind('>') {
+        let sig = raw[..=end_email].trim().to_string();
+        let ts = raw[end_email + 1..].trim().to_string();
+        return (sig, ts);
+    }
+    (raw.trim().to_string(), String::new())
 }
 
 #[cfg(test)]
@@ -71,5 +134,22 @@ mod tests {
         assert!(content.contains("parent "));
         assert!(content.contains("author A <a@b> 456 +0000"));
         assert!(content.contains("committer C <c@d> 456 +0000"));
+    }
+
+    #[test]
+    fn parse_commit_content_roundtrip() -> DomainResult<()> {
+        let original = CommitMeta {
+            tree: ObjectId::from_hex(&"a".repeat(40)).unwrap(),
+            parent: Some(ObjectId::from_hex(&"b".repeat(40)).unwrap()),
+            author: "Alice <alice@example.com>".to_string(),
+            committer: "Alice <alice@example.com>".to_string(),
+            message: "feat: checkpoint inicial".to_string(),
+            timestamp: "1700000000 +0000".to_string(),
+        };
+
+        let raw = build_commit_content(&original);
+        let parsed = parse_commit_content(raw.as_bytes())?;
+        assert_eq!(parsed, original);
+        Ok(())
     }
 }
