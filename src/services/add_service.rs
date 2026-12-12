@@ -16,6 +16,7 @@ use crate::repository::{index_entry_from_path, read_index, write_index};
 use crate::repo::objects::{object_base_dir, object_path_for_type};
 use crate::domain::blob::build_blob_header;
 use crate::domain::hash::ObjectId;
+use crate::services::ignore_service::IgnoreMatcher;
 
 const LARGE_FILE_THRESHOLD: u64 = 8 * 1024 * 1024;
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -74,10 +75,30 @@ pub(crate) fn run_add(args: Vec<String>) -> io::Result<()> {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "Nenhum arquivo encontrado"));
     }
 
+    let mut map: BTreeMap<String, usize> = entries
+        .iter()
+        .enumerate()
+        .map(|(i, e)| (e.path.clone(), i))
+        .collect();
+
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+
     let mut small_paths = Vec::new();
     let mut large_paths = Vec::new();
     for path in add_paths {
-        let size = fs::metadata(&path)?.len();
+        let metadata = fs::metadata(&path)?;
+        let size = metadata.len();
+        let rel = to_relative_path(&repo_root, &path);
+
+        if let Some(&idx) = map.get(&rel) {
+            if is_stat_clean(&entries[idx], &metadata, now_secs)? {
+                continue;
+            }
+        }
+
         if size >= LARGE_FILE_THRESHOLD {
             large_paths.push(path);
         } else {
@@ -98,20 +119,19 @@ pub(crate) fn run_add(args: Vec<String>) -> io::Result<()> {
         results.push(hash_path(path)?);
     }
 
-    let mut map: BTreeMap<String, usize> = entries
-        .iter()
-        .enumerate()
-        .map(|(i, e)| (e.path.clone(), i))
-        .collect();
-
-    let added_count = results.len();
+    let mut added_count = 0usize;
     for (path_buf, obj_id) in results {
         let entry = index_entry_from_path(&repo_root, &path_buf, obj_id)?;
         if let Some(idx) = map.get(&entry.path).copied() {
+            let changed = entries[idx].hash != entry.hash || entries[idx].mode != entry.mode;
             entries[idx] = entry;
+            if changed {
+                added_count += 1;
+            }
         } else {
             map.insert(entry.path.clone(), entries.len());
             entries.push(entry);
+            added_count += 1;
         }
     }
 
@@ -126,6 +146,33 @@ pub(crate) fn run_add(args: Vec<String>) -> io::Result<()> {
     );
 
     Ok(())
+}
+
+fn is_stat_clean(
+    existing: &crate::repository::IndexEntry,
+    metadata: &fs::Metadata,
+    now_secs: u64,
+) -> io::Result<bool> {
+    let mode = if metadata.permissions().readonly() { 0o100444 } else { 0o100644 };
+    let size = metadata.len();
+    let mtime_secs = metadata
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+
+    // Evita "racy git": so confia no stat sem re-hashear se o mtime tiver mais de 1s de margem.
+    if existing.mode != mode
+        || existing.size != size
+        || existing.mtime_secs != mtime_secs
+        || mtime_secs + 1 >= now_secs
+    {
+        return Ok(false);
+    }
+
+    let blob_path = object_path_for_type("blob", &existing.hash)?;
+    Ok(blob_path.exists())
 }
 
 fn collect_paths(
@@ -337,126 +384,6 @@ fn temp_object_path() -> io::Result<PathBuf> {
     Ok(object_base_dir("blob")?
         .join("tmp")
         .join(format!("tmp-{}-{}", nanos, counter)))
-}
-
-// Como funciona: aplica regras de ignore como glob simples e defaults do projeto.
-// Papel no codigo: evita adicionar arquivos internos ou ignorados.
-struct IgnorePattern {
-    pattern: String,
-    anchored: bool,
-    dir_only: bool,
-    has_slash: bool,
-}
-
-pub(crate) struct IgnoreMatcher {
-    patterns: Vec<IgnorePattern>,
-}
-
-impl IgnoreMatcher {
-    pub(crate) fn new(repo_root: &Path) -> io::Result<Self> {
-        let mut patterns = Vec::new();
-
-        let defaults = [
-            (".quasar", true),
-            ("target", true),
-            (".git", true),
-            ("node_modules", true),
-            (".quasarignore", false),
-        ];
-        for (name, dir_only) in defaults {
-            patterns.push(IgnorePattern {
-                pattern: name.to_string(),
-                anchored: false,
-                dir_only,
-                has_slash: false,
-            });
-        }
-
-        let ignore_path = repo_root.join(".quasarignore");
-        if ignore_path.exists() {
-            let content = fs::read_to_string(ignore_path)?;
-            for line in content.lines() {
-                let line = line.trim();
-                if line.is_empty() || line.starts_with('#') {
-                    continue;
-                }
-                let mut pattern = line.to_string();
-                let dir_only = pattern.ends_with('/');
-                if dir_only {
-                    pattern.pop();
-                }
-                let anchored = pattern.starts_with('/');
-                if anchored {
-                    pattern.remove(0);
-                }
-                let has_slash = pattern.contains('/');
-                patterns.push(IgnorePattern {
-                    pattern,
-                    anchored,
-                    dir_only,
-                    has_slash,
-                });
-            }
-        }
-
-        Ok(Self { patterns })
-    }
-
-    pub(crate) fn is_ignored(&self, repo_root: &Path, path: &Path, is_dir: bool) -> bool {
-        let rel = match path.strip_prefix(repo_root) {
-            Ok(p) => normalize_path(p),
-            Err(_) => normalize_path(path),
-        };
-        let rel = rel.trim_start_matches("./");
-
-        for pattern in &self.patterns {
-            if pattern.dir_only && !is_dir {
-                continue;
-            }
-            let candidate = if pattern.anchored || pattern.has_slash {
-                rel
-            } else {
-                rel.rsplit('/').next().unwrap_or(rel)
-            };
-            if glob_match(&pattern.pattern, candidate) {
-                return true;
-            }
-        }
-
-        false
-    }
-}
-
-fn glob_match(pattern: &str, text: &str) -> bool {
-    let p = pattern.as_bytes();
-    let t = text.as_bytes();
-    let mut pi = 0usize;
-    let mut ti = 0usize;
-    let mut star = None;
-    let mut match_i = 0usize;
-
-    while ti < t.len() {
-        if pi < p.len() && (p[pi] == b'?' || p[pi] == t[ti]) {
-            pi += 1;
-            ti += 1;
-        } else if pi < p.len() && p[pi] == b'*' {
-            star = Some(pi);
-            match_i = ti;
-            pi += 1;
-        } else if let Some(star_i) = star {
-            pi = star_i + 1;
-            match_i += 1;
-            ti = match_i;
-        } else {
-            return false;
-        }
-    }
-
-    while pi < p.len() && p[pi] == b'*' {
-        pi += 1;
-    }
-
-    pi == p.len()
 }
 
 #[cfg(test)]

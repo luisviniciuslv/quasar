@@ -6,7 +6,7 @@ use std::{fs, io};
 use std::io::Read;
 use std::path::Path;
 use flate2::read::ZlibDecoder;
-use crate::services::add_service::IgnoreMatcher;
+use crate::services::ignore_service::IgnoreMatcher;
 use crate::repository::read_index;
 use crate::repo::objects::{ler_objeto, object_path_for_type};
 use crate::domain::blob::parse_blob_header;
