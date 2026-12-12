@@ -6,7 +6,7 @@ Este documento é o ponto de partida (o `main`) para entender o projeto de ponta
 
 ## O que é o Quasar?
 
-O **Quasar** é um sistema de controle de versão distribuído, construído em **Rust**. Ele é inspirado no Git e implementa de forma simplificada as operações fundamentais para versionamento de código: iniciar um repositório, adicionar arquivos ao palco (staging/index), criar commits, visualizar diferenças (diffs) e inspecionar a estrutura de diretórios e objetos internos.
+O **Quasar** é um sistema de controle de versão distribuído, construído em **Rust**. Ele é inspirado no Git e implementa de forma simplificada as operações fundamentais para versionamento de código: iniciar um repositório, adicionar arquivos ao palco (staging/index), criar commits, consultar o histórico (`log`), restaurar checkpoints (`convert`), visualizar diferenças (`diff`) e inspecionar a estrutura de diretórios e objetos internos.
 
 ## Arquitetura do Projeto
 
@@ -23,6 +23,9 @@ graph TD
         B -->|add| D[commands::add]
         B -->|commit| E[commands::commit]
         B -->|diff| F[commands::diff]
+        B -->|status| ST[commands::status]
+        B -->|log| LG[commands::log]
+        B -->|convert| CV[commands::convert]
         B -->|show-tree| L[commands::show_tree]
         B -->|debug-objects| M[commands::debug_objects]
     end
@@ -32,7 +35,12 @@ graph TD
         D --> AS[services::add_service]
         E --> CS[services::commit_service]
         F --> DS[services::diff_service]
+        ST --> STAS[services::status_service]
+        LG --> LGS[services::log_service]
+        CV --> CVS[services::convert_service]
         L --> STS[services::show_tree_service]
+        AS & DS & STAS --> IG[services::ignore_service]
+        CS & LGS & CVS & STS & STAS --> RS[services::refs_service]
     end
 
     subgraph Camada de Repositório (src/repo/)
@@ -43,17 +51,20 @@ graph TD
         CS -->|Salva Tree| RT[repo::tree::write_tree_from_index]
         CS -->|Salva Commit| RC[repo::objects::write_commit]
         DS -->|Lê Index e Blobs| RI
+        CVS -->|Restaura Blobs e Index| RI
+        CVS -->|Lê Trees e Blobs| RO
+        RS -->|Lê HEAD, Refs e Commits| RO
         STS -->|Lê HEAD e Objects| RO
         M -->|Copia e Descomprime Objects| RO
     end
 
     subgraph Camada de Domínio (src/domain/)
-        RI & RT & CS & DS & STS -->|Usa Modelos e Regras| DM[domain::*]
+        RI & RT & CS & DS & LGS & CVS & STS -->|Usa Modelos e Regras| DM[domain::*]
     end
 
     RO -->|Grava/Lê arquivos| G
     RI -->|Lê/Grava .quasar/index| G
-```
+```C
 
 ### O Banco de Dados de Objetos (Object Store)
 
@@ -91,4 +102,4 @@ Para aprofundar seu entendimento, dividimos os detalhes técnicos em documentos 
 
 1. **[Estruturas de Dados Básicas](estruturas_de_dados.md)**: Entenda as structs (modelos) que usamos para representar o `Index`, as `Trees` de arquivos e o tratamento do `.quasarignore`.
 2. **[Gerenciamento e Armazenamento de Objetos](armazenamento_objetos.md)**: Descubra como os arquivos são lidos, comprimidos com Zlib, hasheados com SHA-1 e gravados no disco.
-3. **[Fluxo de Comandos (CLI)](comandos.md)**: Uma jornada detalhada por cada comando disponível (`bigbang`, `add`, `commit`, `diff`, `show-tree`, `debug-objects`) e suas funções internas.
+3. **[Fluxo de Comandos (CLI)](comandos.md)**: Uma jornada detalhada por cada comando disponível (`bigbang`, `add`, `commit`, `diff`, `status`, `show-tree`, `debug-objects`, `log`, `convert`) e suas funções internas.

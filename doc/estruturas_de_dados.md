@@ -90,12 +90,30 @@ pub(crate) struct TreeEntry {
 
 **Como interage:** No comando `quasar show-tree`, nós lemos o bloco de bytes puro de uma Tree armazenada. O programa precisa separar o modo, nome e os bytes do hash, montando um `TreeEntry` para podermos apresentar as informações na tela de forma amigável.
 
+### 4. `CommitMeta` (Leitura e Escrita de Commits)
+*(Local: `src/domain/commit.rs`)*
+
+Representa os metadados de um commit tanto na criação (`build_commit_content`) quanto na leitura do histórico e restauração de checkpoints (`parse_commit_content`).
+
+```rust
+pub(crate) struct CommitMeta {
+    pub(crate) tree: ObjectId,
+    pub(crate) parent: Option<ObjectId>,
+    pub(crate) author: String,
+    pub(crate) committer: String,
+    pub(crate) message: String,
+    pub(crate) timestamp: String,
+}
+```
+
+**Como interage:** No `quasar commit`, o `CommitMeta` é serializado em texto e gravado em `.quasar/objects/commits`. Nos comandos `quasar log` e `quasar convert`, o `parse_commit_content()` faz o caminho inverso para seguir `parent`, ler a mensagem e recuperar o `ObjectId` da `tree` raiz.
+
 ## Estruturas do Ignorador de Arquivos (`.quasarignore`)
 
 Igual ao `.gitignore`, o projeto tem o arquivo para ignorar lixo e binários não desejados.
 
-### 4. `IgnorePattern` e `IgnoreMatcher`
-*(Local: `src/services/add_service.rs`)*
+### 5. `IgnorePattern` e `IgnoreMatcher`
+*(Local: `src/services/ignore_service.rs`)*
 
 ```rust
 struct IgnorePattern {
@@ -103,27 +121,29 @@ struct IgnorePattern {
     anchored: bool,     // Se ele começa com uma barra ('/'), obrigando a ser no diretório raiz
     dir_only: bool,     // Se ele tem uma barra no final ('/'), indicando que é pra ignorar apenas pastas
     has_slash: bool,    // Se tem barra no meio (ex: "src/teste")
+    negated: bool,      // Se começa com '!', permitindo re-incluir um arquivo antes ignorado
 }
 
-struct IgnoreMatcher {
+pub(crate) struct IgnoreMatcher {
     patterns: Vec<IgnorePattern>, // Lista de todas as regras
 }
 ```
 
-**Como interage:** Quando fazemos `quasar add .`, ele varre todas as suas pastas locais. Para cada pasta ou arquivo, ele pergunta pro `IgnoreMatcher`: *"Ei, o usuário mandou ignorar isso?"*. Se a resposta for "Sim", nós nem processamos o arquivo.
+**Como interage:** Compartilhado entre `add`, `diff` e demais serviços. Ao consultar `is_ignored` / `is_ignored_rel`, o `IgnoreMatcher` verifica todos os diretórios ancestrais do caminho (garantindo que arquivos dentro de pastas ignoradas como `target/` ou `build/` também sejam ignorados mesmo quando passados diretamente), aplica regras de negação (`!`) e mantém `.quasar/` sempre protegido contra adição ou negação.
 
 ## Estrutura da Linha de Comando (CLI)
 
-### 5. `Cli`
-*(Local: `main.rs`)*
+### 6. `Cli`
+*(Local: `src/main.rs`)*
 
-Tudo começa aqui. Essa estrutura captura os comandos e opções que você digitou no seu terminal.
+Tudo começa aqui. Essa estrutura captura os comandos e opções que você digitou no seu terminal, repassando flags como `-u`, `--oneline`, `-n` e `--force` diretamente para os serviços.
 
 ```rust
 #[derive(Parser)]
 struct Cli {
-    command: String,       // Ex: "add", "commit", "bigbang"
-    args: Vec<String>,     // Argumentos extras, como a mensagem de commit ou o caminho do arquivo
+    command: String,       // Ex: "add", "commit", "log", "convert", "bigbang"
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+    args: Vec<String>,     // Argumentos e flags repassados ao comando
 }
 ```
 

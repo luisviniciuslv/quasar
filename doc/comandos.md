@@ -28,7 +28,7 @@ Se não existe universo, nós criamos um. Este comando inicializa um novo reposi
 Sua ponte entre o diretório de trabalho e o próximo commit. O `add` descobre o que você alterou e guarda no banco de dados com antecedência.
 
 **O que rola por trás das cortinas:**
-1. **Rastreamento:** A função lê tudo no seu diretório de trabalho e filtra regras ignoradas (consultando o `IgnoreMatcher` que lê o `.quasarignore`).
+1. **Rastreamento:** A função lê tudo no seu diretório de trabalho e filtra regras ignoradas (consultando o `IgnoreMatcher` em `src/services/ignore_service.rs`, que lê o `.quasarignore`, verifica diretórios pais, suporta negação `!` e protege `.quasar/` incondicionalmente).
 2. **Performance Paralela:** Usando a biblioteca `Rayon`, ela lê arquivos novos em modo multithread (paralelo)! Para arquivos com mais de 8MB, mapeamos direto na memória (Mmap) para não explodir sua RAM.
 3. **Gerando Blobs:** Todo arquivo encontrado é comprimido (Zlib) e salvo em `.quasar/objects/blobs`. A escrita usa arquivos temporarios em `.quasar/objects/blobs/tmp` e depois faz `rename` atomico. Ao terminar, a função retorna o `ObjectId` que acabou de gerar.
 4. **Atualizando o Index:** Com os arquivos salvos em segurança, o Quasar abre o arquivo binário `.quasar/index`, atualiza a tabela interna, registrando os arquivos e substituindo a lista antiga.
@@ -84,6 +84,55 @@ Uma ferramenta essencial para entender os internos, focada na inspeção física
 2. Todos os objetos que estavam comprimidos com Zlib são extraídos e gravados na forma de arquivos descompactados (com seus cabeçalhos originais, como `blob 150\0`) dentro de `.quasar-debug/objects/`. No layout atual, eles ficam separados por tipo (`blobs`, `trees`, `commits`).
 3. Adicionalmente, cria a pasta `.quasar-debug/objects-text/`. Para cada objeto, ela escreve uma versão traduzida para leitura humana (`.txt`). No layout atual, ela espelha as mesmas pastas por tipo.
 4. Um blob de texto pode ser lido normalmente; um commit é exibido em texto; já um blob binário (como uma imagem) gera um hex dump, tudo para facilitar os estudos!
+
+## 7. Histórico de Commits: `quasar log [--oneline] [-n <quantidade>]`
+*(Local: `src/commands/log.rs` e `src/services/log_service.rs`)*
+
+Permite acompanhar a linha do tempo do repositório, do commit mais recente até o inicial.
+
+**O que rola por trás das cortinas:**
+1. O serviço resolve o commit apontado por `.quasar/HEAD` (seja em uma branch como `main` ou em `HEAD detached`). Se não houver commits, exibe `"Nenhum commit encontrado"`.
+2. A partir desse commit, percorre a cadeia de ponteiros `parent` usando `parse_commit_content()` (em `src/domain/commit.rs`), com proteção contra ciclos.
+3. Exibe os commits do mais novo ao mais antigo, decorando o topo com `(HEAD -> <branch>)` ou `(HEAD (detached))`.
+4. **Flags suportadas:**
+   * `--oneline`: exibe um commit por linha com hash curto (7 caracteres) e mensagem.
+   * `-n <quantidade>` ou `--limit <quantidade>`: limita quantos commits serão exibidos.
+
+## 8. Voltando a um Checkpoint: `quasar convert [--force|-f] <commit_id ou nome>`
+*(Local: `src/commands/convert.rs` e `src/services/convert_service.rs`)*
+
+Restaura o diretório de trabalho, o `.quasar/index` e o `HEAD` para o estado exato de um commit ou branch específica — como voltar a um checkpoint salvo.
+
+**Como o alvo é resolvido (em ordem de prioridade):**
+1. **Nome de branch** (ex.: `quasar convert main`): re-anexa o `HEAD` à referência simbólica (`ref: refs/heads/main`).
+2. **ID do commit** (hash completo de 40 caracteres ou prefixo curto com 4+ caracteres hex, ex.: `quasar convert a1b2c3d`): busca em `.quasar/objects/commits/` e aborta se o prefixo for ambíguo.
+3. **Nome/mensagem do commit** (ex.: `quasar convert checkpoint inicial`): procura no histórico alcançável a partir do `HEAD` e das branches. Se houver mais de um commit com a mesma mensagem, lista os IDs curtos para desambiguação.
+
+**Travas de segurança (antes de alterar qualquer arquivo):**
+1. **Validação de caminhos:** qualquer caminho na `tree` alvo que tente escapar da raiz (`..`, caminho absoluto) ou tocar em `.quasar/` é rejeitado.
+2. **Proteção contra perda de trabalho (sem `--force`):**
+   * Bloqueia se o `.quasar/index` tiver alterações *staged* ainda não commitadas em relação ao `HEAD`.
+   * Bloqueia se algum arquivo rastreado estiver modificado ou deletado localmente no disco.
+   * Bloqueia se algum arquivo não rastreado ou ignorado (`.quasarignore`) existir no mesmo caminho de um arquivo que o commit alvo precisa restaurar.
+3. **Preservação de arquivos locais:** arquivos não rastreados e ignorados que não colidem com o checkpoint permanecem intactos.
+
+**Restauração:**
+1. Remove do disco apenas os arquivos rastreados que não existem no commit alvo e poda diretórios vazios deixados para trás (nunca removendo `.quasar/`).
+2. Extrai os blobs da `tree` alvo, recria diretórios, grava os arquivos e reaplica o modo *readonly* quando presente (`0o100444`).
+3. Reconstrói `.quasar/index` com os arquivos restaurados para manter `diff` e `commit` sincronizados.
+4. Atualiza `.quasar/HEAD`: se o alvo for um commit específico, entra em `HEAD detached` (preservando a ponta da branch `main` intacta); se o alvo for uma branch (como `main`), volta o `HEAD` para a referência simbólica da branch.
+
+## 9. Estado do Repositório: `quasar status`
+*(Local: `src/commands/status.rs` e `src/services/status_service.rs`)*
+
+Mostra em um resumo rápido o que já foi adicionado com `quasar add` (pronto para commit), o que foi modificado/removido no disco mas ainda não está no `index`, e quais arquivos não rastreados existem na pasta.
+
+**O que rola por trás das cortinas:**
+1. Lê `.quasar/HEAD` para exibir a branch atual (`Na branch main`) ou o hash curto em modo `HEAD detached`, indicando também se ainda não há commits.
+2. Compara a `tree` do `HEAD` com o `.quasar/index` para listar **mudanças prontas para commit** (`novo arquivo`, `modificado` e `removido`).
+3. Compara o `.quasar/index` com os arquivos no disco (recalculando o hash do blob) para listar **mudanças não adicionadas ao index** (`modificado` e `removido`).
+4. Varre o diretório respeitando o `IgnoreMatcher` (`.quasarignore` e defaults) para listar **arquivos não rastreados**.
+5. Se não houver nenhuma pendência, imprime `"Nada para commitar, diretorio de trabalho limpo"`.
 
 ---
 
