@@ -5,3 +5,7 @@ pub(crate) mod show_tree_service;
 pub(crate) mod bigbang_service;
 pub(crate) mod refs_service;
 pub(crate) mod error_map;
+pub(crate) mod ignore_service;
+pub(crate) mod log_service;
+pub(crate) mod convert_service;
+pub(crate) mod status_service;

@@ -4,3 +4,6 @@ pub (crate) mod commit;
 pub (crate) mod diff;
 pub (crate) mod debug_objects;
 pub (crate) mod show_tree;
+pub (crate) mod log;
+pub (crate) mod convert;
+pub (crate) mod status;
